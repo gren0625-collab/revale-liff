@@ -90,6 +90,8 @@ async function boot() {
   if (S.me.role === 'admin') {
     S.state = await api('state');
     const tabs = S.me.staff ? [['punch', '打刻'], ...TABS] : TABS;
+    // リッチメニューの「出勤・退勤」から開いた時（?tab=punch）は打刻の画面から始める
+    if (S.me.staff && new URLSearchParams(location.search).get('tab') === 'punch') S.tab = 'punch';
     $('#tabs').innerHTML = tabs.map(([k, l]) => `<button data-tab="${k}">${l}</button>`).join('');
     $('#tabs').onclick = (e) => { if (e.target.dataset.tab) { S.tab = e.target.dataset.tab; render(); } };
     render();
