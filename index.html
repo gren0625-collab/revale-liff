@@ -89,9 +89,11 @@ async function boot() {
   } catch (e) { $('#app').innerHTML = `<section class="alert">${esc(e.message)}</section>`; return; }
   if (S.me.role === 'admin') {
     S.state = await api('state');
-    const tabs = S.me.staff ? [['punch', '打刻'], ...TABS] : TABS;
+    // 打刻タブは時給の人だけ（月給の責任者は打刻せん）
+    const punches = S.me.staff && S.me.staff.payType === 'hourly';
+    const tabs = punches ? [['punch', '打刻'], ...TABS] : TABS;
     // リッチメニューの「出勤・退勤」から開いた時（?tab=punch）は打刻の画面から始める
-    if (S.me.staff && new URLSearchParams(location.search).get('tab') === 'punch') S.tab = 'punch';
+    if (punches && new URLSearchParams(location.search).get('tab') === 'punch') S.tab = 'punch';
     $('#tabs').innerHTML = tabs.map(([k, l]) => `<button data-tab="${k}">${l}</button>`).join('');
     $('#tabs').onclick = (e) => { if (e.target.dataset.tab) { S.tab = e.target.dataset.tab; render(); } };
     render();
