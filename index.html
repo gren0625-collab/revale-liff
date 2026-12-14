@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>REVALE</title>
+<style>
+  :root { --ink:#1d1d1f; --sub:#6b6b70; --line:#dcdce0; --bg:#f6f6f7; --accent:#0a7d5a; --warn:#b3261e; --warnbg:#fdecea; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 17px/1.5 system-ui, -apple-system, "Hiragino Sans", "Yu Gothic UI", sans-serif; color:var(--ink); background:var(--bg); }
+  header { position:sticky; top:0; z-index:5; background:#fff; border-bottom:1px solid var(--line); }
+  nav { display:flex; overflow-x:auto; }
+  nav button { flex:1 0 auto; padding:14px 14px; border:0; background:none; font-size:16px; border-bottom:3px solid transparent; color:var(--ink); }
+  nav button.on { border-color:var(--accent); font-weight:700; }
+  main { max-width:900px; margin:0 auto; padding:14px; }
+  section { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:14px; }
+  h2 { font-size:18px; margin:0 0 10px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .chips button, .btn { padding:10px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; font-size:16px; color:var(--ink); }
+  .chips button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .chips button.on .muted { color:#fff; }
+  .btn.main { background:var(--accent); color:#fff; border-color:var(--accent); font-weight:700; padding:14px 18px; }
+  .btn.small { padding:6px 10px; font-size:14px; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  .punch { width:100%; font-size:28px; padding:28px; border-radius:16px; border:0; color:#fff; font-weight:700; margin:8px 0; }
+  .punch.in { background:var(--accent); } .punch.out { background:#444; }
+  input, select { font-size:16px; padding:8px; border:1px solid var(--line); border-radius:8px; }
+  table { border-collapse:collapse; width:100%; font-size:15px; }
+  th, td { border-bottom:1px solid var(--line); padding:6px; text-align:left; vertical-align:top; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .muted { color:var(--sub); font-size:14px; }
+  .warn { color:var(--warn); }
+  .alert { background:var(--warnbg); color:var(--warn); border-radius:8px; padding:8px 10px; margin:8px 0; }
+  .hist li { margin:4px 0; }
+  .grid td.cell { text-align:center; cursor:pointer; min-width:44px; }
+  .grid tr.short td.date { color:var(--warn); font-weight:700; }
+  .big { font-size:22px; font-weight:700; }
+  #toast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); background:#333; color:#fff; padding:10px 16px; border-radius:10px; display:none; z-index:9; }
+</style>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script src="config.js"></script>
+<script src="calc.js"></script>
+</head>
+<body>
+<header><nav id="tabs"></nav></header>
+<main id="app"><p class="muted">読み込み中…</p></main>
+<div id="toast"></div>
+<script>
+// 計算（バックのプレビュー）は画面の中でやる＝押すたびにGoogleを待たん。保存の時だけ送る。
+const KIND = { L: 'ドリンクL', M: 'ドリンクM', shot: 'ショット' };
+const TABS = [['slip', '伝票'], ['close', '締め'], ['shift', 'シフト'], ['pay', '給与'], ['line', 'LINE'], ['setup', '設定']];
+const DEV = CONFIG.dev ? new URLSearchParams(location.search).get('dev') : null; // 手元の試験サーバーの時だけ効く
+const S = { tab: 'slip', state: null, token: null, me: null };
+const jstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString();
+const today = () => jstNow().slice(0, 10);
+const yen = (n) => n == null ? '—' : n.toLocaleString('ja-JP') + '円';
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const $ = (sel) => document.querySelector(sel);
+const name = (id) => S.state?.staff.find((s) => s.id === id)?.name ?? '?';
+const hm = (t) => t ? t.slice(11, 16) : '';
+const md = (t) => t ? t.slice(5, 10).replace('-', '/') : '';
+const addDay = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
+
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = 'none'), 3000); }
+async function api(action, args) {
+  // Apps Script へは text/plain で送る（余計な事前確認の通信を起こさんため）
+  const r = await fetch(CONFIG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: DEV ? 'dev:' + DEV : S.token, action, args }) });
+  const j = await r.json();
+  if (j && j.error) throw new Error(j.error);
+  return j;
+}
+async function boot() {
+  try {
+    if (!DEV) {
+      await liff.init({ liffId: CONFIG.liffId });
+      if (!liff.isLoggedIn()) return liff.login();
+      S.token = liff.getIDToken();
+    }
+    S.me = await api('me');
+  } catch (e) { $('#app').innerHTML = `<section class="alert">${esc(e.message)}</section>`; return; }
+  if (S.me.role === 'admin') {
+    S.state = await api('state');
+    const tabs = S.me.staff ? [['punch', '打刻'], ...TABS] : TABS;
+    $('#tabs').innerHTML = tabs.map(([k, l]) => `<button data-tab="${k}">${l}</button>`).join('');
+    $('#tabs').onclick = (e) => { if (e.target.dataset.tab) { S.tab = e.target.dataset.tab; render(); } };
+    render();
+  } else if (S.me.role === 'staff') { Punch(); }
+  else { $('#app').innerHTML = '<section><h2>まだ名簿に登録されていません</h2><p>責任者に「LINEで開いた」と伝えてください。登録されたら、もう一度開いてください。</p></section>'; }
+}
+function render() {
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === S.tab));
+  Promise.resolve(({ punch: Punch, slip: Slip, close: Close, shift: Shift, pay: Pay, line: Line, setup: Setup })[S.tab]()).catch((e) => toast(e.message));
+}
+async function refreshState() { S.state = await api('state'); }
+
+// ───────── 打刻（スタッフ本人）─────────
+function Punch() {
+  const st = S.me.status;
+  $('#app').innerHTML = `
+  <section><h2>${esc(S.me.staff.name)} さん</h2>
+    ${st.working ? `<p class="big">出勤中（${md(st.since)} ${hm(st.since)}〜）</p>` : '<p class="muted">いまは出勤していません</p>'}
+    <button class="punch in" id="pin" ${st.working ? 'disabled' : ''}>出勤</button>
+    <button class="punch out" id="pout" ${st.working ? '' : 'disabled'}>退勤</button>
+    <p class="muted">退勤を押し忘れても、責任者が締めで直します。時刻はお店のサーバーの時計で記録します。</p></section>
+  <section><h2>確定したシフト</h2>${st.upcoming.length ? st.upcoming.map((d) => `<div>${md(d + 'T')}（${'日月火水木金土'[new Date(d).getUTCDay()]}）</div>`).join('') : '<p class="muted">まだありません</p>'}</section>`;
+  const go = (action) => async (ev) => {
+    ev.target.disabled = true;
+    try { S.me.status = await api(action); toast(action === 'punchIn' ? '出勤を記録しました' : 'おつかれさまでした'); }
+    catch (e) { toast(e.message); }
+    Punch();
+  };
+  $('#pin').onclick = go('punchIn'); $('#pout').onclick = go('punchOut');
+}
+
+// ───────── 伝票（1枚分の画面を繰り返す）─────────
+const SL = { date: today(), editId: null, callerId: undefined, drinker: null, kind: 'L', drinks: [], champs: [], reason: '', saving: false };
+function resetSlip() { Object.assign(SL, { editId: null, callerId: undefined, drinker: null, kind: 'L', drinks: [], champs: [], reason: '' }); }
+function slipBody() {
+  const m = new Map(); // 同じ人・同じ種類はまとめる（履歴は追加の単位で残す）
+  for (const d of SL.drinks) { const k = d.drinkerId + ':' + d.kind; m.set(k, { drinkerId: d.drinkerId, kind: d.kind, qty: (m.get(k)?.qty || 0) + d.qty }); }
+  return { callerId: SL.callerId ?? null, drinks: [...m.values()], champagnes: SL.champs.map((c) => ({ name: c.name, sale: +c.sale, cost: +c.cost, qty: +c.qty, recipientId: c.recipientId ?? null })) };
+}
+let SAVED = { date: null, list: [] };
+async function Slip(reload = true) {
+  const st = S.state;
+  const eligible = st.staff.filter((s) => s.active && s.backEligible);
+  const all = st.staff.filter((s) => s.active);
+  if (reload || SAVED.date !== SL.date) SAVED = { date: SL.date, list: await api('slipsOn', { date: SL.date }) };
+  const saved = SAVED.list;
+  const rules = (SL.editId && saved.find((s) => s.id === SL.editId)?.rules) || st.settings.rules; // 訂正は保存時の単価で
+  const prev = SL.callerId !== undefined && (SL.drinks.length || SL.champs.length)
+    ? Calc.computeSlipBacks(slipBody(), new Map(st.staff.map((s) => [s.id, s])), rules) : { lines: [], totals: {}, problems: [] };
+  $('#app').innerHTML = `
+  <section><div class="row"><label>営業日 <input type="date" id="sdate" value="${SL.date}"></label>
+    <span class="muted">この日の保存済み ${saved.length}枚</span></div></section>
+  <section><h2>${SL.editId ? `伝票 #${SL.editId} を訂正中` : '新しい伝票'}</h2>
+    <div class="muted">① このお客様を呼んだスタッフ</div>
+    <div class="row chips" id="caller">${eligible.map((s) => `<button data-id="${s.id}" class="${SL.callerId === s.id ? 'on' : ''}">${esc(s.name)}</button>`).join('')}
+      <button data-id="none" class="${SL.callerId === null ? 'on' : ''}">なし</button></div>
+  </section>
+  ${SL.callerId === undefined ? '<section class="muted">先に「呼んだスタッフ」か「なし」を選んでください。</section>' : `
+  <section><div class="muted">② 飲んだスタッフ</div>
+    <div class="row chips" id="drinker">${all.map((s) => `<button data-id="${s.id}" class="${SL.drinker === s.id ? 'on' : ''}">${esc(s.name)}</button>`).join('')}</div>
+    <div class="muted" style="margin-top:10px">③ 種類</div>
+    <div class="row chips" id="kind">${Object.entries(KIND).map(([k, l]) => `<button data-k="${k}" class="${SL.kind === k ? 'on' : ''}">${l}<br><span class="muted">${yen(rules['back_' + k])}/杯</span></button>`).join('')}</div>
+    <div class="muted" style="margin-top:10px">④ 杯数を追加 ${SL.drinker ? `（<b>${esc(name(SL.drinker))}</b> の <b>${KIND[SL.kind]}</b>）` : ''}</div>
+    <div class="row chips" id="add">${[1, 2, 3, 4, 5, 6].map((n) => `<button data-n="${n}" ${SL.drinker ? '' : 'disabled'}>${n}杯追加</button>`).join('')}
+      <input id="addn" type="number" min="1" style="width:80px" placeholder="杯"><button data-n="x" ${SL.drinker ? '' : 'disabled'}>追加</button></div>
+    <ol class="hist">${SL.drinks.map((d, i) => `<li>${esc(name(d.drinkerId))}・${KIND[d.kind]}×${d.qty} <button class="btn small" data-undo="${i}">取り消し</button></li>`).join('') || '<li class="muted" style="list-style:none">まだ追加していません</li>'}</ol>
+  </section>
+  <section><div class="muted">⑤ シャンパン</div>
+    <div class="row"><select id="prod"><option value="">銘柄を選ぶ…</option>${st.products.filter((p) => p.active).map((p) => `<option value="${p.id}">${esc(p.name)}（${yen(p.sale)}／仕入${yen(p.cost)}）</option>`).join('')}</select>
+      <button class="btn" id="addch">追加</button></div>
+    ${SL.champs.map((c, i) => `<div class="row" style="margin-top:8px"><b>${esc(c.name)}</b>
+      販売<input data-c="${i}" data-f="sale" type="number" value="${c.sale}" style="width:100px">
+      仕入<input data-c="${i}" data-f="cost" type="number" value="${c.cost}" style="width:90px">
+      本数<input data-c="${i}" data-f="qty" type="number" value="${c.qty}" style="width:60px">
+      ${SL.callerId === null ? `受取人<select data-c="${i}" data-f="recipientId"><option value="">選ぶ…</option>${eligible.map((s) => `<option value="${s.id}" ${c.recipientId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>` : ''}
+      <button class="btn small" data-delch="${i}">取り消し</button></div>`).join('')}
+  </section>
+  <section><h2>このバック（保存前の確認）</h2>
+    ${prev.problems.map((p) => `<div class="alert">${esc(p)}</div>`).join('')}
+    <table>${prev.lines.map((l) => `<tr><td>${l.recipientId ? '→ ' + esc(name(l.recipientId)) : '<span class="muted">付かない</span>'}</td><td>${esc(l.detail)}</td><td class="num">${yen(l.amount)}</td></tr>`).join('')}</table>
+    <p>${Object.entries(prev.totals).map(([id, a]) => `<span class="big">${esc(name(+id))} ${yen(a)}</span>`).join('　') || '<span class="muted">—</span>'}</p>
+    ${SL.editId ? `<input id="reason" placeholder="訂正の理由（必須）" value="${esc(SL.reason)}" style="width:100%;margin-bottom:8px">` : ''}
+    <div class="row"><button class="btn main" id="save" ${SL.saving ? 'disabled' : ''}>${SL.editId ? '訂正を保存' : '保存して次へ'}</button><button class="btn" id="clear">この伝票をやめる</button></div>
+    <p class="muted">保存したら紙の伝票を「入力済み」の山へ。</p>
+  </section>`}
+  <section><h2>${SL.date} の保存済み伝票</h2><table>
+    ${saved.map((s) => `<tr><td>#${s.id}</td><td>呼:${s.body.callerId ? esc(name(s.body.callerId)) : 'なし'}</td>
+      <td>${s.lines.filter((l) => l.recipientId).map((l) => esc(name(l.recipientId)) + ' ' + yen(l.amount)).join(' / ')}</td>
+      <td><button class="btn small" data-edit="${s.id}">訂正</button></td></tr>`).join('') || '<tr><td class="muted">まだありません</td></tr>'}</table></section>`;
+
+  const again = () => Slip(false);
+  $('#sdate').onchange = (e) => { SL.date = e.target.value; Slip(); };
+  $('#caller').onclick = (e) => { const id = e.target.dataset.id; if (!id) return; SL.callerId = id === 'none' ? null : +id; again(); };
+  bindSaved(saved);
+  if (SL.callerId === undefined) return;
+  $('#drinker').onclick = (e) => { const b = e.target.closest('button'); if (b) { SL.drinker = +b.dataset.id; again(); } };
+  $('#kind').onclick = (e) => { const b = e.target.closest('button'); if (b) { SL.kind = b.dataset.k; again(); } };
+  $('#add').onclick = (e) => { const b = e.target.closest('button'); if (!b || !SL.drinker) return;
+    const n = b.dataset.n === 'x' ? parseInt($('#addn').value, 10) : +b.dataset.n; if (!(n > 0)) return toast('杯数を入れてください');
+    SL.drinks.push({ drinkerId: SL.drinker, kind: SL.kind, qty: n }); toast(`${name(SL.drinker)} ${KIND[SL.kind]} ${n}杯 追加`); again(); };
+  document.querySelectorAll('[data-undo]').forEach((b) => (b.onclick = () => { SL.drinks.splice(+b.dataset.undo, 1); again(); }));
+  $('#addch').onclick = () => { const p = st.products.find((x) => x.id === +$('#prod').value); if (!p) return; SL.champs.push({ name: p.name, sale: p.sale, cost: p.cost, qty: 1, recipientId: null }); again(); };
+  document.querySelectorAll('[data-c]').forEach((el) => (el.onchange = () => { const c = SL.champs[+el.dataset.c]; c[el.dataset.f] = el.dataset.f === 'recipientId' ? (el.value ? +el.value : null) : el.value; again(); }));
+  document.querySelectorAll('[data-delch]').forEach((b) => (b.onclick = () => { SL.champs.splice(+b.dataset.delch, 1); again(); }));
+  if ($('#reason')) $('#reason').oninput = (e) => (SL.reason = e.target.value);
+  $('#clear').onclick = () => { resetSlip(); again(); };
+  $('#save').onclick = async () => {
+    SL.saving = true; $('#save').disabled = true; // 二度押しで2枚保存せんように
+    try { const r = await api('saveSlip', { id: SL.editId, businessDate: SL.date, body: slipBody(), reason: SL.reason || undefined });
+      toast(`伝票 #${r.id} を保存`); resetSlip(); } catch (e) { toast(e.message); }
+    SL.saving = false; Slip();
+  };
+}
+function bindSaved(saved) {
+  document.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => {
+    const s = saved.find((x) => x.id === +b.dataset.edit);
+    Object.assign(SL, { editId: s.id, callerId: s.body.callerId ?? null, drinker: null, kind: 'L', reason: '',
+      drinks: s.body.drinks.map((d) => ({ ...d })), champs: (s.body.champagnes || []).map((c) => ({ ...c })) });
+    scrollTo(0, 0); Slip(false);
+  }));
+}
+
+// ───────── 締め（責任者）─────────
+const CL = { date: null, list: null, closeTime: '', reason: '' };
+// 昼の12時までに開いたら前の日の営業として出す（閉店後の締めを想定）。日付は画面で変えられる
+function defaultBusinessDate() { const n = jstNow(); return +n.slice(11, 13) < 12 ? addDay(n.slice(0, 10), -1) : n.slice(0, 10); }
+async function Close() {
+  CL.date = CL.date || defaultBusinessDate();
+  if (!CL.list) CL.list = await api('closingView', { businessDate: CL.date });
+  const staff = S.state.staff.filter((s) => s.active);
+  const blanks = CL.list.filter((r) => !r.end).length;
+  const edited = CL.list.some((r) => r.attendanceId && r._dirty);
+  $('#app').innerHTML = `
+  ${S.state.openPunches.length ? `<div class="alert">締め忘れ：<br>${S.state.openPunches.map(esc).join('<br>')}</div>` : ''}
+  <section class="row"><label>営業日 <input type="date" id="cdate" value="${CL.date}"></label>
+    <span class="muted">退勤は本人が押していれば入っています。押し忘れは空のまま＝確かめて入れてください。</span></section>
+  <section style="overflow-x:auto"><table><tr><th>人</th><th>出勤</th><th>退勤</th><th>休憩（始め／終わり）</th><th></th></tr>
+    ${CL.list.map((r, i) => `<tr>
+      <td><b>${esc(name(r.staffId))}</b>${r.confirmed ? '<div class="muted">締め済み</div>' : ''}</td>
+      <td><input type="datetime-local" data-i="${i}" data-f="start" value="${r.start || ''}"></td>
+      <td><input type="datetime-local" data-i="${i}" data-f="end" value="${r.end || ''}" style="${r.end ? '' : 'border-color:var(--warn)'}">
+        <div class="muted">${r.selfOut ? '本人の打刻 ' + md(r.selfOut) + ' ' + hm(r.selfOut) : '<span class="warn">本人の退勤打刻なし</span>'}</div></td>
+      <td><input type="datetime-local" data-i="${i}" data-f="b0" value="${r.breaks?.[0]?.start || ''}"><br><input type="datetime-local" data-i="${i}" data-f="b1" value="${r.breaks?.[0]?.end || ''}"></td>
+      <td>${r.attendanceId ? '' : `<button class="btn small" data-del="${i}">外す</button>`}</td></tr>`).join('') || '<tr><td class="muted">この日に出勤を押した人はいません</td></tr>'}</table>
+    <div class="row" style="margin-top:10px">出勤を押し忘れた人を足す：<select id="addp"><option value="">選ぶ…</option>${staff.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div>
+  </section>
+  <section>
+    ${blanks ? `<div class="row">退勤が空の${blanks}人に <input type="time" id="ctime" value="${CL.closeTime}"> を <button class="btn" id="fill">入れる</button></div>` : ''}
+    ${edited ? `<input id="creason" placeholder="締め済みの人を直した理由（必須）" value="${esc(CL.reason)}" style="width:100%;margin-top:8px">` : ''}
+    <button class="btn main" id="cdo" style="margin-top:10px" ${CL.list.length ? '' : 'disabled'}>この日の締めを確定</button></section>`;
+  $('#cdate').onchange = (e) => { CL.date = e.target.value; CL.list = null; Close(); };
+  document.querySelectorAll('[data-f]').forEach((el) => (el.onchange = () => {
+    const r = CL.list[+el.dataset.i]; const v = el.value || null;
+    if (el.dataset.f === 'b0' || el.dataset.f === 'b1') {
+      const b = Object.assign({ start: null, end: null }, r.breaks?.[0]); b[el.dataset.f === 'b0' ? 'start' : 'end'] = v;
+      r.breaks = b.start || b.end ? [b] : [];
+    } else r[el.dataset.f] = v;
+    r._dirty = true; Close();
+  }));
+  document.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => { CL.list.splice(+b.dataset.del, 1); Close(); }));
+  $('#addp').onchange = (e) => { if (!e.target.value) return; CL.list.push({ attendanceId: null, staffId: +e.target.value, start: null, end: null, selfOut: null, breaks: [], _dirty: true }); Close(); };
+  if ($('#fill')) $('#fill').onclick = () => {
+    const t = $('#ctime').value; if (!t) return toast('時刻を入れてください'); CL.closeTime = t;
+    for (const r of CL.list) if (!r.end && r.start) { const d = t < hm(r.start) ? addDay(r.start.slice(0, 10), 1) : r.start.slice(0, 10); r.end = d + 'T' + t; r._dirty = true; }
+    Close();
+  };
+  if ($('#creason')) $('#creason').oninput = (e) => (CL.reason = e.target.value);
+  $('#cdo').onclick = async () => {
+    const bad = CL.list.find((r) => !r.start || ((r.breaks || []).length && !(r.breaks[0].start && r.breaks[0].end)));
+    if (bad) return toast(name(bad.staffId) + '：出勤時刻、休憩の始めと終わりを入れてください');
+    $('#cdo').disabled = true;
+    try { await api('closeDay', { businessDate: CL.date, list: CL.list.filter((r) => !r.attendanceId || r._dirty), reason: CL.reason || undefined });
+      toast('締めました'); CL.list = null; CL.reason = ''; await refreshState(); } catch (e) { toast(e.message); }
+    Close();
+  };
+}
+
+// ───────── シフト ─────────
+const SH = { month: new Date(Date.now() + 9 * 3600e3 + 20 * 864e5).toISOString().slice(0, 7) };
+async function Shift() {
+  const m = await api('shiftMonth', { month: SH.month });
+  const mark = { wish: '希', confirmed: '◎' };
+  $('#app').innerHTML = `
+  <section class="row"><label>月 <input type="month" id="smonth" value="${SH.month}"></label>
+    <span class="muted">押すと 空→希望→確定→空。人数は月給の人を除いて数えます。最低${m.min}人。</span></section>
+  <section style="overflow-x:auto"><table class="grid"><tr><th>日</th>${m.staff.map((s) => `<th>${esc(s.name)}</th>`).join('')}<th class="num">人数</th></tr>
+    ${m.days.map((d) => `<tr class="${d.short ? 'short' : ''}"><td class="date">${+d.date.slice(8)}(${'日月火水木金土'[new Date(d.date).getUTCDay()]})</td>
+      ${m.staff.map((s) => `<td class="cell" data-d="${d.date}" data-s="${s.id}" data-st="${d.byStaff[s.id] || ''}">${mark[d.byStaff[s.id]] || ''}</td>`).join('')}
+      <td class="num ${d.short ? 'warn' : ''}">${d.count}</td></tr>`).join('')}</table></section>
+  <section><p>2人未満の日：<b class="warn">${m.days.filter((d) => d.short).length}日</b></p>
+    <button class="btn main" id="sconf">この月の「希望」をまとめて確定</button></section>`;
+  $('#smonth').onchange = (e) => { SH.month = e.target.value; Shift(); };
+  document.querySelectorAll('.cell').forEach((c) => (c.onclick = async () => {
+    const next = { '': 'wish', wish: 'confirmed', confirmed: null }[c.dataset.st];
+    c.textContent = '…'; await api('setShift', { date: c.dataset.d, staffId: +c.dataset.s, state: next }); Shift();
+  }));
+  $('#sconf').onclick = async () => { const r = await api('confirmMonth', { month: SH.month }); toast(`${r.confirmed}件を確定`); Shift(); };
+}
+
+// ───────── 給与 ─────────
+const PY = { from: today().slice(0, 8) + '01', to: today() };
+async function Pay() {
+  const p = await api('payroll', { from: PY.from, to: PY.to });
+  const h = (m) => m == null ? '—' : (m / 60).toFixed(2) + 'h';
+  $('#app').innerHTML = `
+  <section class="row"><label>期間 <input type="date" id="pfrom" value="${PY.from}"></label> 〜 <input type="date" id="pto" value="${PY.to}"></section>
+  ${p.premiumMode == null ? '<div class="alert">深夜・時間外の割増の扱いが未設定です（設定タブ）。決まるまで確定できません。</div>' : ''}
+  ${p.openPunches.length ? `<div class="alert">締め忘れがあります：<br>${p.openPunches.map(esc).join('<br>')}</div>` : ''}
+  ${p.changedSinceFinal?.length ? `<div class="alert">確定後に変更があります：${p.changedSinceFinal.map((c) => `${esc(c.name)} ${yen(c.before)}→${yen(c.now)}`).join('、')}</div>` : ''}
+  <section style="overflow-x:auto"><table><tr><th>人</th><th class="num">実働</th><th class="num">深夜</th><th class="num">時間給/月給</th><th class="num">割増</th><th class="num">バック</th><th class="num">合計</th></tr>
+    ${p.rows.map((r) => `<tr><td>${esc(r.name)}${r.warnings.map((w) => `<div class="warn muted">${esc(w)}</div>`).join('')}</td>
+      <td class="num">${h(r.workMin)}</td><td class="num">${h(r.nightMin)}</td><td class="num">${yen(r.base)}</td>
+      <td class="num">${r.premium != null ? yen(r.premium) : r.premiumReference ? `<span class="muted">参考 ${yen(r.premiumReference)}</span>` : '—'}</td>
+      <td class="num">${yen(r.back)}</td><td class="num"><b>${yen(r.total)}</b></td></tr>`).join('')}</table>
+    <p class="muted">${p.notes.map(esc).join('<br>')}${p.finalizedAt ? `<br>確定日時：${esc(p.finalizedAt)}` : ''}</p>
+    <button class="btn main" id="pfin" ${p.ready ? '' : 'disabled'}>この期間を確定</button></section>
+  <section><h2>日別</h2><table><tr><th>日</th><th>人</th><th class="num">実働</th><th class="num">時間給</th><th class="num">バック</th></tr>
+    ${Object.keys(p.daily).sort().flatMap((d) => Object.entries(p.daily[d]).map(([id, v]) => `<tr><td>${md(d + 'T')}</td><td>${esc(name(+id))}</td><td class="num">${h(v.workMin)}</td><td class="num">${yen(v.base)}</td><td class="num">${yen(v.back)}</td></tr>`)).join('')}</table></section>`;
+  $('#pfrom').onchange = (e) => { PY.from = e.target.value; Pay(); };
+  $('#pto').onchange = (e) => { PY.to = e.target.value; Pay(); };
+  $('#pfin').onclick = async () => { try { await api('finalizePayroll', { from: PY.from, to: PY.to }); toast('確定しました'); Pay(); } catch (e) { toast(e.message); } };
+}
+
+// ───────── LINE（知らない人の紐づけ・確認が要る希望）─────────
+async function Line() {
+  await refreshState();
+  const msgs = await api('messages');
+  const st = S.state;
+  const pick = (uid) => `<select data-link="${esc(uid)}"><option value="">名簿の誰？</option>${st.staff.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select>`;
+  $('#app').innerHTML = `
+  <section><h2>名簿に紐づいていない LINE の人</h2><p class="muted">この画面を開いた人・グループで書いた人が出ます。</p>
+    ${st.unlinkedUsers.map((u) => `<div class="row" style="padding:6px 0"><b>${esc(u.displayName || '（名前不明＝グループで書いた人）')}</b><span class="muted">${esc(u.firstSeen)}</span>${pick(u.userId)}</div>`).join('') || '<p class="muted">いません</p>'}</section>
+  <section><h2>確認が要るシフト希望</h2><p class="muted">はっきりした日付だけの投稿は、自動でシフト表の「希望」に入っています。</p>
+  ${msgs.filter((m) => m.status === 'needs_review').map((m) => `<div style="border-top:1px solid var(--line);padding:10px 0">
+    <div class="muted">${esc(m.receivedAt.replace('T', ' '))}　${esc(name(m.staffId))}</div>
+    <div style="font-size:18px">${esc(m.text)}</div>
+    <div class="warn muted">${(m.parsed?.reasons || []).map(esc).join(' / ')}</div>
+    <div class="row">入れる日：<input data-dates="${m.id}" value="${(m.parsed?.dates || []).join(',')}" placeholder="2027-01-05,2027-01-06" style="flex:1">
+      <button class="btn small" data-apply="${m.id}">この日で反映</button><button class="btn small" data-skip="${m.id}">反映しない</button></div>
+  </div>`).join('') || '<p class="muted">ありません</p>'}</section>
+  <section><h2>最近の投稿</h2><table>${msgs.slice(0, 30).map((m) => `<tr><td class="muted">${esc(m.receivedAt.slice(5).replace('T', ' '))}</td><td>${m.staffId ? esc(name(m.staffId)) : '?'}</td><td>${esc(m.text)}</td><td class="muted">${{ applied: '反映済', needs_review: '要確認', unlinked: '未登録の人', dismissed: '反映しない', new: '' }[m.status]}</td></tr>`).join('')}</table></section>`;
+  document.querySelectorAll('[data-link]').forEach((s) => (s.onchange = async () => { if (!s.value) return; await api('linkLineUser', { userId: s.dataset.link, staffId: +s.value }); toast('紐づけました'); Line(); }));
+  document.querySelectorAll('[data-apply]').forEach((b) => (b.onclick = async () => {
+    const dates = $(`[data-dates="${b.dataset.apply}"]`).value.split(/[,\s]+/).filter(Boolean);
+    try { await api('resolveMessage', { id: +b.dataset.apply, dates }); Line(); } catch (e) { toast(e.message); } }));
+  document.querySelectorAll('[data-skip]').forEach((b) => (b.onclick = async () => { await api('resolveMessage', { id: +b.dataset.skip, dates: [] }); Line(); }));
+}
+
+// ───────── 設定 ─────────
+function Setup() {
+  const st = S.state; const r = st.settings.rules;
+  $('#app').innerHTML = `
+  <section><h2>スタッフ</h2><table><tr><th>名前</th><th>給与</th><th>バック</th><th>時給/月給</th><th>LINE</th></tr>
+    ${st.staff.map((s) => `<tr><td>${esc(s.name)}${s.active ? '' : '（停止）'}</td><td>${s.payType === 'hourly' ? '時給' : '月給'}</td><td>${s.backEligible ? '対象' : '対象外'}</td>
+      <td>${s.payType === 'hourly' ? (s.hourlyWage ? yen(s.hourlyWage) : '<span class="muted">店の標準</span>') : (s.monthlySalary != null ? yen(s.monthlySalary) : '<span class="warn">未入力</span>')}</td><td>${s.lineUserId ? '紐づけ済' : '—'}</td></tr>`).join('')}</table>
+    <div class="row" style="margin-top:8px"><input id="nname" placeholder="名前"><select id="npay"><option value="hourly">時給</option><option value="monthly">月給</option></select>
+      <label><input type="checkbox" id="nback" checked> バック対象</label><input id="nsal" type="number" placeholder="月給（月給の人だけ）" style="width:170px"><button class="btn" id="nadd">追加</button></div></section>
+  <section><h2>シャンパンの銘柄</h2><table>${st.products.map((p) => `<tr><td>${esc(p.name)}</td><td class="num">販売 ${yen(p.sale)}</td><td class="num">仕入 ${yen(p.cost)}</td></tr>`).join('')}</table>
+    <div class="row" style="margin-top:8px"><input id="pname" placeholder="銘柄"><input id="psale" type="number" placeholder="販売額" style="width:110px"><input id="pcost" type="number" placeholder="仕入額" style="width:110px"><button class="btn" id="padd">追加</button></div></section>
+  <section><h2>単価（変えても保存済みの伝票・勤怠は変わりません）</h2>
+    <div class="row">時給<input id="r_hourly_wage" type="number" value="${r.hourly_wage}" style="width:100px"> L<input id="r_back_L" type="number" value="${r.back_L}" style="width:90px">
+    M<input id="r_back_M" type="number" value="${r.back_M}" style="width:90px"> ショット<input id="r_back_shot" type="number" value="${r.back_shot}" style="width:90px">
+    シャンパン率<input id="r_champagne_rate" type="number" step="0.01" value="${r.champagne_rate}" style="width:80px"><button class="btn" id="rsave">保存</button></div></section>
+  <section><h2>深夜（22時〜翌5時）・時間外（1日8時間超）の割増</h2>
+    <p class="muted">時給1,600円にこれが含まれるかは未確認です。決まるまで給与は確定できません。</p>
+    <div class="row chips" id="pm"><button data-v="separate" class="${st.settings.premium_mode === 'separate' ? 'on' : ''}">時給に25%ずつ足す</button><button data-v="" class="${st.settings.premium_mode == null ? 'on' : ''}">未設定</button></div></section>
+  <section><h2>シフト希望の「募集中の月」</h2><p class="muted">「15,16」のように日だけ書かれた希望を、この月として読みます。</p>
+    <div class="row"><input type="month" id="tm" value="${st.settings.shift_target_month || ''}"><button class="btn" id="tmsave">保存</button></div></section>`;
+  const wrap = (f) => async () => { try { await f(); await refreshState(); Setup(); toast('保存しました'); } catch (e) { toast(e.message); } };
+  $('#nadd').onclick = wrap(() => api('saveStaff', { name: $('#nname').value.trim(), payType: $('#npay').value, backEligible: $('#nback').checked, monthlySalary: $('#nsal').value ? +$('#nsal').value : null }));
+  $('#padd').onclick = wrap(() => api('saveProduct', { name: $('#pname').value.trim(), sale: +$('#psale').value, cost: +$('#pcost').value }));
+  $('#rsave').onclick = wrap(() => { const rules = {}; for (const k of ['hourly_wage', 'back_L', 'back_M', 'back_shot', 'champagne_rate']) rules[k] = +$('#r_' + k).value; return api('setSettings', { rules }); });
+  $('#pm').onclick = (e) => { const v = e.target.dataset.v; if (v !== undefined) wrap(() => api('setSettings', { premium_mode: v || null }))(); };
+  $('#tmsave').onclick = wrap(() => api('setSettings', { shift_target_month: $('#tm').value || null }));
+}
+boot();
+</script>
+</body>
+</html>
