@@ -76,6 +76,7 @@ async function apiRaw(action, args) {
   const r = await fetch(CONFIG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: DEV ? 'dev:' + DEV : S.token, action, args }) });
   const j = await r.json();
   if (j && j.error) throw new Error(j.error);
+  if (j && j.richMenuError) setTimeout(() => toast(j.richMenuError), 3200); // 保存の知らせの後に出す
   return j;
 }
 async function boot() {
