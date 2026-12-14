@@ -36,6 +36,9 @@
   .grid tr.short td.date { color:var(--warn); font-weight:700; }
   .big { font-size:22px; font-weight:700; }
   #toast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); background:#333; color:#fff; padding:10px 16px; border-radius:10px; display:none; z-index:9; }
+  body.busy #app { opacity:.5; pointer-events:none; }
+  #busy { position:fixed; left:50%; top:60px; transform:translateX(-50%); background:#0b7a55; color:#fff; padding:6px 14px; border-radius:10px; display:none; z-index:9; }
+  body.busy #busy { display:block; }
 </style>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="config.js"></script>
@@ -45,6 +48,7 @@
 <header><nav id="tabs"></nav></header>
 <main id="app"><p class="muted">読み込み中…</p></main>
 <div id="toast"></div>
+<div id="busy">処理中…</div>
 <script>
 // 計算（バックのプレビュー）は画面の中でやる＝押すたびにGoogleを待たん。保存の時だけ送る。
 const KIND = { L: 'ドリンクL', M: 'ドリンクM', shot: 'ショット' };
@@ -62,7 +66,12 @@ const md = (t) => t ? t.slice(5, 10).replace('-', '/') : '';
 const addDay = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = 'none'), 3000); }
+let BUSY = 0;
 async function api(action, args) {
+  document.body.classList.add('busy'); BUSY++;
+  try { return await apiRaw(action, args); } finally { if (--BUSY === 0) document.body.classList.remove('busy'); }
+}
+async function apiRaw(action, args) {
   // Apps Script へは text/plain で送る（余計な事前確認の通信を起こさんため）
   const r = await fetch(CONFIG.apiUrl, { method: 'POST', body: JSON.stringify({ idToken: DEV ? 'dev:' + DEV : S.token, action, args }) });
   const j = await r.json();
@@ -91,11 +100,14 @@ function render() {
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === S.tab));
   Promise.resolve(({ punch: Punch, slip: Slip, close: Close, shift: Shift, pay: Pay, line: Line, setup: Setup })[S.tab]()).catch((e) => toast(e.message));
 }
+/** 管理画面で、いま選ばれとるタブがこの画面か。違えば描かん */
+const notMine = (tab) => S.me && S.me.role === 'admin' && S.tab !== tab;
 async function refreshState() { S.state = await api('state'); }
 
 // ───────── 打刻（スタッフ本人）─────────
 function Punch() {
   const st = S.me.status;
+  if (notMine('punch')) return;
   $('#app').innerHTML = `
   <section><h2>${esc(S.me.staff.name)} さん</h2>
     ${st.working ? `<p class="big">出勤中（${md(st.since)} ${hm(st.since)}〜）</p>` : '<p class="muted">いまは出勤していません</p>'}
@@ -130,6 +142,7 @@ async function Slip(reload = true) {
   const rules = (SL.editId && saved.find((s) => s.id === SL.editId)?.rules) || st.settings.rules; // 訂正は保存時の単価で
   const prev = SL.callerId !== undefined && (SL.drinks.length || SL.champs.length)
     ? Calc.computeSlipBacks(slipBody(), new Map(st.staff.map((s) => [s.id, s])), rules) : { lines: [], totals: {}, problems: [] };
+  if (notMine('slip')) return;
   $('#app').innerHTML = `
   <section><div class="row"><label>営業日 <input type="date" id="sdate" value="${SL.date}"></label>
     <span class="muted">この日の保存済み ${saved.length}枚</span></div></section>
@@ -213,6 +226,7 @@ async function Close() {
   const staff = S.state.staff.filter((s) => s.active);
   const blanks = CL.list.filter((r) => !r.end).length;
   const edited = CL.list.some((r) => r.attendanceId && r._dirty);
+  if (notMine('close')) return;
   $('#app').innerHTML = `
   ${S.state.openPunches.length ? `<div class="alert">締め忘れ：<br>${S.state.openPunches.map(esc).join('<br>')}</div>` : ''}
   <section class="row"><label>営業日 <input type="date" id="cdate" value="${CL.date}"></label>
@@ -263,6 +277,7 @@ const SH = { month: new Date(Date.now() + 9 * 3600e3 + 20 * 864e5).toISOString()
 async function Shift() {
   const m = await api('shiftMonth', { month: SH.month });
   const mark = { wish: '希', confirmed: '◎' };
+  if (notMine('shift')) return;
   $('#app').innerHTML = `
   <section class="row"><label>月 <input type="month" id="smonth" value="${SH.month}"></label>
     <span class="muted">押すと 空→希望→確定→空。人数は月給の人を除いて数えます。最低${m.min}人。</span></section>
@@ -285,6 +300,7 @@ const PY = { from: today().slice(0, 8) + '01', to: today() };
 async function Pay() {
   const p = await api('payroll', { from: PY.from, to: PY.to });
   const h = (m) => m == null ? '—' : (m / 60).toFixed(2) + 'h';
+  if (notMine('pay')) return;
   $('#app').innerHTML = `
   <section class="row"><label>期間 <input type="date" id="pfrom" value="${PY.from}"></label> 〜 <input type="date" id="pto" value="${PY.to}"></section>
   ${p.premiumMode == null ? '<div class="alert">深夜・時間外の割増の扱いが未設定です（設定タブ）。決まるまで確定できません。</div>' : ''}
@@ -310,6 +326,7 @@ async function Line() {
   const msgs = await api('messages');
   const st = S.state;
   const pick = (uid) => `<select data-link="${esc(uid)}"><option value="">名簿の誰？</option>${st.staff.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select>`;
+  if (notMine('line')) return;
   $('#app').innerHTML = `
   <section><h2>名簿に紐づいていない LINE の人</h2><p class="muted">この画面を開いた人・グループで書いた人が出ます。</p>
     ${st.unlinkedUsers.map((u) => `<div class="row" style="padding:6px 0"><b>${esc(u.displayName || '（名前不明＝グループで書いた人）')}</b><span class="muted">${esc(u.firstSeen)}</span>${pick(u.userId)}</div>`).join('') || '<p class="muted">いません</p>'}</section>
@@ -348,6 +365,7 @@ function staffRow(s) {
 }
 function Setup() {
   const st = S.state; const r = st.settings.rules;
+  if (notMine('setup')) return;
   $('#app').innerHTML = `
   <section><h2>スタッフ</h2><table><tr><th>名前</th><th>給与</th><th>バック</th><th>時給/月給</th><th>LINE</th><th></th></tr>
     ${st.staff.map(staffRow).join('')}</table>
