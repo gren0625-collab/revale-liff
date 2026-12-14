@@ -330,12 +330,27 @@ async function Line() {
 }
 
 // ───────── 設定 ─────────
+let EDIT_STAFF = null; // 編集中の人のID
+function staffRow(s) {
+  const pay = s.payType === 'hourly' ? (s.hourlyWage ? yen(s.hourlyWage) : '<span class="muted">店の標準</span>') : (s.monthlySalary != null ? yen(s.monthlySalary) : '<span class="warn">未入力</span>');
+  if (EDIT_STAFF !== s.id) return `<tr><td><b>${esc(s.name)}</b>${s.isManager ? ' <span class="muted">［責任者］</span>' : ''}${s.active ? '' : ' <span class="warn">（停止）</span>'}</td><td>${s.payType === 'hourly' ? '時給' : '月給'}</td><td>${s.backEligible ? '対象' : '対象外'}</td><td>${pay}</td><td>${s.lineUserId ? '紐づけ済' : '—'}</td><td><button class="btn small" data-edit-staff="${s.id}">編集</button></td></tr>`;
+  return `<tr><td colspan="6" style="background:#f3faf7"><div class="row">
+    <input id="e_name" value="${esc(s.name)}" style="width:140px">
+    <select id="e_pay"><option value="hourly" ${s.payType === 'hourly' ? 'selected' : ''}>時給</option><option value="monthly" ${s.payType === 'monthly' ? 'selected' : ''}>月給</option></select>
+    <label>時給<input id="e_wage" type="number" value="${s.hourlyWage ?? ''}" placeholder="空＝店の標準" style="width:120px"></label>
+    <label>月給<input id="e_sal" type="number" value="${s.monthlySalary ?? ''}" style="width:120px"></label></div>
+    <div class="row" style="margin-top:6px"><label><input type="checkbox" id="e_back" ${s.backEligible ? 'checked' : ''}> バック対象</label>
+    <label><input type="checkbox" id="e_mgr" ${s.isManager ? 'checked' : ''}> 責任者（管理画面を使える）</label>
+    <label><input type="checkbox" id="e_stop" ${s.active ? '' : 'checked'}> 停止（辞めた人）</label></div>
+    <div class="row" style="margin-top:6px"><button class="btn main" id="e_save">保存</button><button class="btn" id="e_cancel">やめる</button>
+    <button class="btn" id="e_del" style="margin-left:auto;color:var(--warn)">入れ間違いを削除</button></div>
+    <p class="muted">削除できるのは、勤怠・伝票・シフト・打刻にまだ一度も出てきていない人だけです。</p></td></tr>`;
+}
 function Setup() {
   const st = S.state; const r = st.settings.rules;
   $('#app').innerHTML = `
-  <section><h2>スタッフ</h2><table><tr><th>名前</th><th>給与</th><th>バック</th><th>時給/月給</th><th>LINE</th></tr>
-    ${st.staff.map((s) => `<tr><td>${esc(s.name)}${s.active ? '' : '（停止）'}</td><td>${s.payType === 'hourly' ? '時給' : '月給'}</td><td>${s.backEligible ? '対象' : '対象外'}</td>
-      <td>${s.payType === 'hourly' ? (s.hourlyWage ? yen(s.hourlyWage) : '<span class="muted">店の標準</span>') : (s.monthlySalary != null ? yen(s.monthlySalary) : '<span class="warn">未入力</span>')}</td><td>${s.lineUserId ? '紐づけ済' : '—'}</td></tr>`).join('')}</table>
+  <section><h2>スタッフ</h2><table><tr><th>名前</th><th>給与</th><th>バック</th><th>時給/月給</th><th>LINE</th><th></th></tr>
+    ${st.staff.map(staffRow).join('')}</table>
     <div class="row" style="margin-top:8px"><input id="nname" placeholder="名前"><select id="npay"><option value="hourly">時給</option><option value="monthly">月給</option></select>
       <label><input type="checkbox" id="nback" checked> バック対象</label><input id="nsal" type="number" placeholder="月給（月給の人だけ）" style="width:170px"><button class="btn" id="nadd">追加</button></div></section>
   <section><h2>シャンパンの銘柄</h2><table>${st.products.map((p) => `<tr><td>${esc(p.name)}</td><td class="num">販売 ${yen(p.sale)}</td><td class="num">仕入 ${yen(p.cost)}</td></tr>`).join('')}</table>
@@ -349,7 +364,17 @@ function Setup() {
     <div class="row chips" id="pm"><button data-v="separate" class="${st.settings.premium_mode === 'separate' ? 'on' : ''}">時給に25%ずつ足す</button><button data-v="" class="${st.settings.premium_mode == null ? 'on' : ''}">未設定</button></div></section>
   <section><h2>シフト希望の「募集中の月」</h2><p class="muted">「15,16」のように日だけ書かれた希望を、この月として読みます。</p>
     <div class="row"><input type="month" id="tm" value="${st.settings.shift_target_month || ''}"><button class="btn" id="tmsave">保存</button></div></section>`;
-  const wrap = (f) => async () => { try { await f(); await refreshState(); Setup(); toast('保存しました'); } catch (e) { toast(e.message); } };
+  const wrap = (f) => async () => { try { await f(); EDIT_STAFF = null; await refreshState(); Setup(); toast('保存しました'); } catch (e) { toast(e.message); } };
+  document.querySelectorAll('[data-edit-staff]').forEach((b) => (b.onclick = () => { EDIT_STAFF = +b.dataset.editStaff; Setup(); }));
+  if (EDIT_STAFF) {
+    const s = st.staff.find((x) => x.id === EDIT_STAFF);
+    const num = (id) => ($(id).value === '' ? null : +$(id).value);
+    $('#e_cancel').onclick = () => { EDIT_STAFF = null; Setup(); };
+    $('#e_save').onclick = wrap(() => api('saveStaff', { id: s.id, name: $('#e_name').value.trim(), payType: $('#e_pay').value, hourlyWage: num('#e_wage'), monthlySalary: num('#e_sal'),
+      backEligible: $('#e_back').checked, isManager: $('#e_mgr').checked, active: !$('#e_stop').checked }));
+    let armed = false; // 二度押しで消す（確認のダイアログを出さんため）
+    $('#e_del').onclick = () => { if (!armed) { armed = true; $('#e_del').textContent = 'もう一度押すと削除'; return; } wrap(() => api('deleteStaff', { id: s.id }))(); };
+  }
   $('#nadd').onclick = wrap(() => api('saveStaff', { name: $('#nname').value.trim(), payType: $('#npay').value, backEligible: $('#nback').checked, monthlySalary: $('#nsal').value ? +$('#nsal').value : null }));
   $('#padd').onclick = wrap(() => api('saveProduct', { name: $('#pname').value.trim(), sale: +$('#psale').value, cost: +$('#pcost').value }));
   $('#rsave').onclick = wrap(() => { const rules = {}; for (const k of ['hourly_wage', 'back_L', 'back_M', 'back_shot', 'champagne_rate']) rules[k] = +$('#r_' + k).value; return api('setSettings', { rules }); });
