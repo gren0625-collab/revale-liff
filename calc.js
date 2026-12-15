@@ -147,41 +147,22 @@ function computeWorkMinutes(att) {
 }
 
 /**
- * 時給者1人の期間の時間給。
+ * 時給者1人の期間の時間給＝時給×働いた時間だけ。
+ * 店の決まり：時給1,600円は最初から深夜の割増込みの額。深夜・時間外を別に足さん（12/15 かっちゃん）
  * shifts = [{ start, end, breaks, wage }]  wage は勤務ごとに固定した時給
- * premiumMode: null=未設定 / 'separate'=時給に割増を足す
- * 返り値 { workMin, nightMin, overtimeMin, base, premium, premiumStatus, rows }
+ * 返り値 { workMin, base, rows }
  */
-function computeHourlyPay(shifts, premiumMode) {
-  let workMin = 0, nightMin = 0, overtimeMin = 0;
-  let baseX60 = 0, premiumX240 = 0; // 端数を最後まで持つため、円×60・円×240 の整数で数える
+function computeHourlyPay(shifts) {
+  let workMin = 0, baseX60 = 0; // 端数を最後まで持つため、円×60 の整数で数える
   const rows = [];
   for (const sh of shifts) {
     const r = computeWorkMinutes(sh);
-    workMin += r.workMin; nightMin += r.nightMin; overtimeMin += r.overtimeMin;
+    workMin += r.workMin;
     baseX60 += sh.wage * r.workMin;
-    // 深夜25%＋時間外25%（重なれば50%）
-    premiumX240 += sh.wage * (r.nightMin + r.overtimeMin);
     rows.push({ ...sh, ...r });
   }
-  const base = Math.round(baseX60 / 60);
-  const premiumCalc = Math.round(premiumX240 / 240);
-  if (premiumMode === 'separate') return { workMin, nightMin, overtimeMin, base, premium: premiumCalc, premiumStatus: 'applied', rows };
-  // 未設定：参考値だけ出して合計には入れない（確定させない）
-  return { workMin, nightMin, overtimeMin, base, premium: null, premiumReference: premiumCalc, premiumStatus: 'unset', rows };
+  return { workMin, base: Math.round(baseX60 / 60), rows };
 }
-
-/** 日曜始まりの週ごとに実働を足し、40時間を超えた週を返す（法定の週の起点は就業規則次第＝要確認） */
-function weeklyWarnings(shifts) {
-  const weeks = new Map();
-  for (const sh of shifts) {
-    const s = toMin(sh.start);
-    const dow = new Date(s * 60000).getUTCDay();
-    const weekStart = fromMin(Math.floor(s / DAY) * DAY - dow * DAY).slice(0, 10);
-    weeks.set(weekStart, (weeks.get(weekStart) || 0) + computeWorkMinutes(sh).workMin);
-  }
-  return [...weeks].filter(([, m]) => m > 40 * 60).map(([w, m]) => `${w}の週の実働が${(m / 60).toFixed(1)}時間（40時間超）`);
-}
-  return { KIND_LABEL, toMin, fromMin, computeSlipBacks, computeWorkMinutes, computeHourlyPay, weeklyWarnings };
+  return { KIND_LABEL, toMin, fromMin, computeSlipBacks, computeWorkMinutes, computeHourlyPay };
 })();
 if (typeof module !== 'undefined') module.exports = Calc;

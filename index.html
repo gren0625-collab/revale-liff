@@ -308,13 +308,11 @@ async function Pay() {
   if (notMine('pay')) return;
   $('#app').innerHTML = `
   <section class="row"><label>期間 <input type="date" id="pfrom" value="${PY.from}"></label> 〜 <input type="date" id="pto" value="${PY.to}"></section>
-  ${p.premiumMode == null ? '<div class="alert">深夜・時間外の割増の扱いが未設定です（設定タブ）。決まるまで確定できません。</div>' : ''}
   ${p.openPunches.length ? `<div class="alert">締め忘れがあります：<br>${p.openPunches.map(esc).join('<br>')}</div>` : ''}
   ${p.changedSinceFinal?.length ? `<div class="alert">確定後に変更があります：${p.changedSinceFinal.map((c) => `${esc(c.name)} ${yen(c.before)}→${yen(c.now)}`).join('、')}</div>` : ''}
-  <section style="overflow-x:auto"><table><tr><th>人</th><th class="num">実働</th><th class="num">深夜</th><th class="num">時間給/月給</th><th class="num">割増</th><th class="num">バック</th><th class="num">合計</th></tr>
+  <section style="overflow-x:auto"><table><tr><th>人</th><th class="num">実働</th><th class="num">時間給/月給</th><th class="num">バック</th><th class="num">合計</th></tr>
     ${p.rows.map((r) => `<tr><td>${esc(r.name)}${r.warnings.map((w) => `<div class="warn muted">${esc(w)}</div>`).join('')}</td>
-      <td class="num">${h(r.workMin)}</td><td class="num">${h(r.nightMin)}</td><td class="num">${yen(r.base)}</td>
-      <td class="num">${r.premium != null ? yen(r.premium) : r.premiumReference ? `<span class="muted">参考 ${yen(r.premiumReference)}</span>` : '—'}</td>
+      <td class="num">${h(r.workMin)}</td><td class="num">${yen(r.base)}</td>
       <td class="num">${yen(r.back)}</td><td class="num"><b>${yen(r.total)}</b></td></tr>`).join('')}</table>
     <p class="muted">${p.notes.map(esc).join('<br>')}${p.finalizedAt ? `<br>確定日時：${esc(p.finalizedAt)}` : ''}</p>
     <button class="btn main" id="pfin" ${p.ready ? '' : 'disabled'}>この期間を確定</button></section>
@@ -382,9 +380,6 @@ function Setup() {
     <div class="row">時給<input id="r_hourly_wage" type="number" value="${r.hourly_wage}" style="width:100px"> L<input id="r_back_L" type="number" value="${r.back_L}" style="width:90px">
     M<input id="r_back_M" type="number" value="${r.back_M}" style="width:90px"> ショット<input id="r_back_shot" type="number" value="${r.back_shot}" style="width:90px">
     シャンパン率<input id="r_champagne_rate" type="number" step="0.01" value="${r.champagne_rate}" style="width:80px"><button class="btn" id="rsave">保存</button></div></section>
-  <section><h2>深夜（22時〜翌5時）・時間外（1日8時間超）の割増</h2>
-    <p class="muted">時給1,600円にこれが含まれるかは未確認です。決まるまで給与は確定できません。</p>
-    <div class="row chips" id="pm"><button data-v="separate" class="${st.settings.premium_mode === 'separate' ? 'on' : ''}">時給に25%ずつ足す</button><button data-v="" class="${st.settings.premium_mode == null ? 'on' : ''}">未設定</button></div></section>
   <section><h2>シフト希望の「募集中の月」</h2><p class="muted">「15,16」のように日だけ書かれた希望を、この月として読みます。</p>
     <div class="row"><input type="month" id="tm" value="${st.settings.shift_target_month || ''}"><button class="btn" id="tmsave">保存</button></div></section>`;
   const wrap = (f) => async () => { try { await f(); EDIT_STAFF = null; await refreshState(); Setup(); toast('保存しました'); } catch (e) { toast(e.message); } };
@@ -401,7 +396,6 @@ function Setup() {
   $('#nadd').onclick = wrap(() => api('saveStaff', { name: $('#nname').value.trim(), payType: $('#npay').value, backEligible: $('#nback').checked, monthlySalary: $('#nsal').value ? +$('#nsal').value : null }));
   $('#padd').onclick = wrap(() => api('saveProduct', { name: $('#pname').value.trim(), sale: +$('#psale').value, cost: +$('#pcost').value }));
   $('#rsave').onclick = wrap(() => { const rules = {}; for (const k of ['hourly_wage', 'back_L', 'back_M', 'back_shot', 'champagne_rate']) rules[k] = +$('#r_' + k).value; return api('setSettings', { rules }); });
-  $('#pm').onclick = (e) => { const v = e.target.dataset.v; if (v !== undefined) wrap(() => api('setSettings', { premium_mode: v || null }))(); };
   $('#tmsave').onclick = wrap(() => api('setSettings', { shift_target_month: $('#tm').value || null }));
 }
 boot();
