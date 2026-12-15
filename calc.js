@@ -65,13 +65,15 @@ function computeSlipBacks(slip, staff, rules) {
     const recipient = caller || (c.recipientId != null ? staff.get(c.recipientId) : null);
     if (!recipient) { problems.push(`シャンパン「${c.name}」の受取人を選んでください（呼んだ人なし）`); continue; }
     if (!recipient.backEligible) { problems.push(`シャンパンの受取人（${recipient.name}）はバック対象外の人`); continue; }
-    const margin = c.sale - c.cost;
+    // 店の決まり（12/15 かっちゃん）：仕入れ値（税込）を500円単位で切り上げてから、売値（税抜き・値引き後）から引く。ちょうど500の倍数はそのまま
+    const costCounted = Math.ceil(c.cost / 500) * 500;
+    const margin = c.sale - costCounted;
     if (margin < 0) problems.push(`シャンパン「${c.name}」の仕入額が販売額より高い`);
     const per = Math.max(0, margin) * rules.champagne_rate;
     if (!Number.isInteger(per)) problems.push(`シャンパン「${c.name}」のバックに1円未満の端数が出る（${per}円）＝端数の扱いが未確定`);
     lines.push({
       recipientId: recipient.id, source: 'champagne',
-      detail: `${c.name}（販売${c.sale}−仕入${c.cost}）×${rules.champagne_rate * 100}%×${c.qty}本`,
+      detail: `${c.name}（販売${c.sale}−仕入${c.cost}${costCounted !== c.cost ? '→' + costCounted : ''}）×${rules.champagne_rate * 100}%×${c.qty}本`,
       amount: Math.floor(per) * c.qty,
     });
   }
