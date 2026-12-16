@@ -110,6 +110,7 @@ const notMine = (tab) => S.me && S.me.role === 'admin' && S.tab !== tab;
 async function refreshState() { S.state = await api('state'); }
 
 // ───────── 打刻（スタッフ本人）─────────
+const dayLine = (c) => `<div>${md(c.date + 'T')}（${'日月火水木金土'[new Date(c.date).getUTCDay()]}）　${esc(c.time || '')}</div>`;
 function Punch() {
   const st = S.me.status;
   if (notMine('punch')) return;
@@ -119,7 +120,11 @@ function Punch() {
     <button class="punch in" id="pin" ${st.working ? 'disabled' : ''}>出勤</button>
     <button class="punch out" id="pout" ${st.working ? '' : 'disabled'}>退勤</button>
     <p class="muted">退勤を押し忘れても、責任者が締めで直します。時刻はお店のサーバーの時計で記録します。</p></section>
-  <section><h2>確定したシフト</h2>${st.upcoming.length ? st.upcoming.map((d) => `<div>${md(d + 'T')}（${'日月火水木金土'[new Date(d).getUTCDay()]}）</div>`).join('') : '<p class="muted">まだありません</p>'}</section>`;
+  <section><h2>確定したシフト</h2>${st.upcoming.length ? st.upcoming.map(dayLine).join('') : '<p class="muted">まだありません</p>'}</section>
+  <section><h2>受け取ったシフト希望</h2>
+    ${st.unread.length ? `<div class="alert">読めなかった行があります。責任者が確認します：<br>${st.unread.map((u) => `${esc(u.line)}（${esc(u.reason)}）`).join('<br>')}</div>` : ''}
+    ${st.wishes.length ? st.wishes.map(dayLine).join('') : '<p class="muted">まだありません</p>'}
+    <p class="muted">LINEで頭に「シフト」と書いて、1行に1日送ってください。例：<br>シフト<br>1/5 20:00〜5:00<br>1/6 21時〜ラスト<br>1/12,13,14 20〜5<br>1/20（時間なし＝通し 20〜5）</p></section>`;
   const go = (action) => async (ev) => {
     ev.target.disabled = true;
     try { S.me.status = await api(action); toast(action === 'punchIn' ? '出勤を記録しました' : 'おつかれさまでした'); }
@@ -285,10 +290,10 @@ async function Shift() {
   if (notMine('shift')) return;
   $('#app').innerHTML = `
   <section class="row"><label>月 <input type="month" id="smonth" value="${SH.month}"></label>
-    <span class="muted">押すと 空→希望→確定→空。人数は月給の人を除いて数えます。最低${m.min}人。</span></section>
+    <span class="muted">押すと 空→希望→確定→空（手で入れた日は通し 20〜5）。人数は月給の人を除いて数えます。最低${m.min}人。</span></section>
   <section style="overflow-x:auto"><table class="grid"><tr><th>日</th>${m.staff.map((s) => `<th>${esc(s.name)}</th>`).join('')}<th class="num">人数</th></tr>
     ${m.days.map((d) => `<tr class="${d.short ? 'short' : ''}"><td class="date">${+d.date.slice(8)}(${'日月火水木金土'[new Date(d.date).getUTCDay()]})</td>
-      ${m.staff.map((s) => `<td class="cell" data-d="${d.date}" data-s="${s.id}" data-st="${d.byStaff[s.id] || ''}">${mark[d.byStaff[s.id]] || ''}</td>`).join('')}
+      ${m.staff.map((s) => `<td class="cell" data-d="${d.date}" data-s="${s.id}" data-st="${d.byStaff[s.id] || ''}">${mark[d.byStaff[s.id]] || ''}${d.byStaff[s.id] && d.timeByStaff[s.id] ? `<div class="muted" style="font-size:11px">${esc(d.timeByStaff[s.id])}</div>` : ''}</td>`).join('')}
       <td class="num ${d.short ? 'warn' : ''}">${d.count}</td></tr>`).join('')}</table></section>
   <section><p>2人未満の日：<b class="warn">${m.days.filter((d) => d.short).length}日</b></p>
     <button class="btn main" id="sconf">この月の「希望」をまとめて確定</button></section>`;
@@ -331,22 +336,24 @@ async function Line() {
   const pick = (uid) => `<select data-link="${esc(uid)}"><option value="">名簿の誰？</option>${st.staff.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select>`;
   if (notMine('line')) return;
   $('#app').innerHTML = `
-  <section><h2>名簿に紐づいていない LINE の人</h2><p class="muted">この画面を開いた人・グループで書いた人が出ます。</p>
+  <section><h2>名簿に紐づいていない LINE の人</h2><p class="muted">この画面を開いた人・LINEで「シフト」を送った人が出ます。</p>
     ${st.unlinkedUsers.map((u) => `<div class="row" style="padding:6px 0"><b>${esc(u.displayName || '（名前不明＝グループで書いた人）')}</b><span class="muted">${esc(u.firstSeen)}</span>${pick(u.userId)}</div>`).join('') || '<p class="muted">いません</p>'}</section>
-  <section><h2>確認が要るシフト希望</h2><p class="muted">はっきりした日付だけの投稿は、自動でシフト表の「希望」に入っています。</p>
+  <section><h2>確認が要るシフト希望</h2><p class="muted">頭に「シフト」と書いたLINEだけ読みます。読めた行は自動でシフト表の「希望」に入っています。ここには読めなかった行だけ出ます。<br>
+    下の欄にLINEと同じ書き方（例：1/5 20〜5、1/6 21時〜ラスト、1/20＝通し）で入れ直して「反映」。入れる日が無ければ「反映しない」。</p>
   ${msgs.filter((m) => m.status === 'needs_review').map((m) => `<div style="border-top:1px solid var(--line);padding:10px 0">
     <div class="muted">${esc(m.receivedAt.replace('T', ' '))}　${esc(name(m.staffId))}</div>
     <div style="font-size:18px">${esc(m.text)}</div>
-    <div class="warn muted">${(m.parsed?.reasons || []).map(esc).join(' / ')}</div>
-    <div class="row">入れる日：<input data-dates="${m.id}" value="${(m.parsed?.dates || []).join(',')}" placeholder="2027-01-05,2027-01-06" style="flex:1">
-      <button class="btn small" data-apply="${m.id}">この日で反映</button><button class="btn small" data-skip="${m.id}">反映しない</button></div>
+    ${(m.parsed?.entries || []).length ? `<div class="muted">入れた：${m.parsed.entries.map((e) => `${esc(md(e.date + 'T'))} ${esc(e.start.replace(/^0/, ''))}〜${esc(e.end.replace(/^0/, ''))}`).join('、')}</div>` : ''}
+    <div class="warn">読めなかった行：${(m.parsed?.problems || []).map((p) => `${esc(p.line)}（${esc(p.reason)}）`).join(' / ')}</div>
+    <div class="row"><textarea data-lines="${m.id}" rows="3" style="flex:1" placeholder="1/5 20〜5">${esc((m.parsed?.problems || []).map((p) => p.line).join('\n'))}</textarea>
+      <button class="btn small" data-apply="${m.id}">反映</button><button class="btn small" data-skip="${m.id}">反映しない</button></div>
   </div>`).join('') || '<p class="muted">ありません</p>'}</section>
   <section><h2>最近の投稿</h2><table>${msgs.slice(0, 30).map((m) => `<tr><td class="muted">${esc(m.receivedAt.slice(5).replace('T', ' '))}</td><td>${m.staffId ? esc(name(m.staffId)) : '?'}</td><td>${esc(m.text)}</td><td class="muted">${{ applied: '反映済', needs_review: '要確認', unlinked: '未登録の人', dismissed: '反映しない', new: '' }[m.status]}</td></tr>`).join('')}</table></section>`;
   document.querySelectorAll('[data-link]').forEach((s) => (s.onchange = async () => { if (!s.value) return; await api('linkLineUser', { userId: s.dataset.link, staffId: +s.value }); toast('紐づけました'); Line(); }));
   document.querySelectorAll('[data-apply]').forEach((b) => (b.onclick = async () => {
-    const dates = $(`[data-dates="${b.dataset.apply}"]`).value.split(/[,\s]+/).filter(Boolean);
-    try { await api('resolveMessage', { id: +b.dataset.apply, dates }); Line(); } catch (e) { toast(e.message); } }));
-  document.querySelectorAll('[data-skip]').forEach((b) => (b.onclick = async () => { await api('resolveMessage', { id: +b.dataset.skip, dates: [] }); Line(); }));
+    const text = $(`[data-lines="${b.dataset.apply}"]`).value;
+    try { await api('resolveMessage', { id: +b.dataset.apply, text }); toast('反映しました'); Line(); } catch (e) { toast(e.message); } }));
+  document.querySelectorAll('[data-skip]').forEach((b) => (b.onclick = async () => { await api('resolveMessage', { id: +b.dataset.skip, text: '' }); Line(); }));
 }
 
 // ───────── 設定 ─────────
