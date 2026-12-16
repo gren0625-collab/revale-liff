@@ -342,13 +342,13 @@ async function Line() {
     下の欄にLINEと同じ書き方（例：1/5 20〜5、1/6 21時〜ラスト、1/20＝通し）で入れ直して「反映」。入れる日が無ければ「反映しない」。</p>
   ${msgs.filter((m) => m.status === 'needs_review').map((m) => `<div style="border-top:1px solid var(--line);padding:10px 0">
     <div class="muted">${esc(m.receivedAt.replace('T', ' '))}　${esc(name(m.staffId))}</div>
-    <div style="font-size:18px">${esc(m.text)}</div>
+    <div style="font-size:18px;white-space:pre-line">${esc(m.text)}</div>
     ${(m.parsed?.entries || []).length ? `<div class="muted">入れた：${m.parsed.entries.map((e) => `${esc(md(e.date + 'T'))} ${esc(e.start.replace(/^0/, ''))}〜${esc(e.end.replace(/^0/, ''))}`).join('、')}</div>` : ''}
     <div class="warn">読めなかった行：${(m.parsed?.problems || []).map((p) => `${esc(p.line)}（${esc(p.reason)}）`).join(' / ')}</div>
     <div class="row"><textarea data-lines="${m.id}" rows="3" style="flex:1" placeholder="1/5 20〜5">${esc((m.parsed?.problems || []).map((p) => p.line).join('\n'))}</textarea>
       <button class="btn small" data-apply="${m.id}">反映</button><button class="btn small" data-skip="${m.id}">反映しない</button></div>
   </div>`).join('') || '<p class="muted">ありません</p>'}</section>
-  <section><h2>最近の投稿</h2><table>${msgs.slice(0, 30).map((m) => `<tr><td class="muted">${esc(m.receivedAt.slice(5).replace('T', ' '))}</td><td>${m.staffId ? esc(name(m.staffId)) : '?'}</td><td>${esc(m.text)}</td><td class="muted">${{ applied: '反映済', needs_review: '要確認', unlinked: '未登録の人', dismissed: '反映しない', new: '' }[m.status]}</td></tr>`).join('')}</table></section>`;
+  <section><h2>最近の投稿</h2><table>${msgs.slice(0, 30).map((m) => `<tr><td class="muted">${esc(m.receivedAt.slice(5).replace('T', ' '))}</td><td>${m.staffId ? esc(name(m.staffId)) : '?'}</td><td style="white-space:pre-line">${esc(m.text)}</td><td class="muted">${{ applied: '反映済', needs_review: '要確認', unlinked: '未登録の人', dismissed: '反映しない', new: '' }[m.status]}</td></tr>`).join('')}</table></section>`;
   document.querySelectorAll('[data-link]').forEach((s) => (s.onchange = async () => { if (!s.value) return; await api('linkLineUser', { userId: s.dataset.link, staffId: +s.value }); toast('紐づけました'); Line(); }));
   document.querySelectorAll('[data-apply]').forEach((b) => (b.onclick = async () => {
     const text = $(`[data-lines="${b.dataset.apply}"]`).value;
