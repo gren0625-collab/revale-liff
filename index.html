@@ -394,8 +394,7 @@ function Setup() {
     <div class="row">時給<input id="r_hourly_wage" type="number" value="${r.hourly_wage}" style="width:100px"> L<input id="r_back_L" type="number" value="${r.back_L}" style="width:90px">
     M<input id="r_back_M" type="number" value="${r.back_M}" style="width:90px"> ショット<input id="r_back_shot" type="number" value="${r.back_shot}" style="width:90px">
     シャンパン率<input id="r_champagne_rate" type="number" step="0.01" value="${r.champagne_rate}" style="width:80px"><button class="btn" id="rsave">保存</button></div></section>
-  <section><h2>シフト希望の「募集中の月」</h2><p class="muted">「15,16」のように日だけ書かれた希望を、この月として読みます。</p>
-    <div class="row"><input type="month" id="tm" value="${st.settings.shift_target_month || ''}"><button class="btn" id="tmsave">保存</button></div></section>`;
+`;
   const wrap = (f) => async () => { try { await f(); EDIT_STAFF = null; await refreshState(); Setup(); toast('保存しました'); } catch (e) { toast(e.message); } };
   document.querySelectorAll('[data-edit-staff]').forEach((b) => (b.onclick = () => { EDIT_STAFF = +b.dataset.editStaff; Setup(); }));
   if (EDIT_STAFF) {
@@ -410,7 +409,6 @@ function Setup() {
   $('#nadd').onclick = wrap(() => api('saveStaff', { name: $('#nname').value.trim(), payType: $('#npay').value, backEligible: $('#nback').checked, monthlySalary: $('#nsal').value ? +$('#nsal').value : null }));
   $('#padd').onclick = wrap(() => api('saveProduct', { name: $('#pname').value.trim(), sale: +$('#psale').value, cost: +$('#pcost').value }));
   $('#rsave').onclick = wrap(() => { const rules = {}; for (const k of ['hourly_wage', 'back_L', 'back_M', 'back_shot', 'champagne_rate']) rules[k] = +$('#r_' + k).value; return api('setSettings', { rules }); });
-  $('#tmsave').onclick = wrap(() => api('setSettings', { shift_target_month: $('#tm').value || null }));
 }
 boot();
 </script>
