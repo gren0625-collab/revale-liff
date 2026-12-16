@@ -335,7 +335,14 @@ async function Line() {
   const st = S.state;
   const pick = (uid) => `<select data-link="${esc(uid)}"><option value="">名簿の誰？</option>${st.staff.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select>`;
   if (notMine('line')) return;
+  const grp = (g) => `<div style="border-top:1px solid var(--line);padding:8px 0">
+    <b class="${g.state === 'joined' ? '' : 'warn'}">${g.state === 'joined' ? '入っています' : '抜けました'}</b>
+    <span class="muted">${g.kind === 'room' ? '複数人トーク' : 'グループ'}</span><br>
+    <span class="muted">${g.joinedAt ? '参加：' + esc(g.joinedAt.replace('T', ' ')) : '参加：記録を取り始める前から'}${g.leftAt && g.state !== 'joined' ? '　退出：' + esc(g.leftAt.replace('T', ' ')) : ''}${g.lastMessageAt ? '　最後の発言：' + esc(g.lastMessageAt.replace('T', ' ')) : ''}</span><br>
+    <span class="muted" style="font-size:12px;user-select:all">ID：${esc(g.groupId)}</span></div>`;
   $('#app').innerHTML = `
+  <section><h2>公式アカウントが入っているグループ</h2><p class="muted">公式アカウントがグループに入った・抜けた時と、グループで誰かが話した時に記録します。LINE には返事をしません。</p>
+    ${(st.lineGroups || []).map(grp).join('') || '<p class="muted">まだどのグループにも入っていません（入ったらここに出ます）</p>'}</section>
   <section><h2>名簿に紐づいていない LINE の人</h2><p class="muted">この画面を開いた人・LINEで「シフト」を送った人が出ます。</p>
     ${st.unlinkedUsers.map((u) => `<div class="row" style="padding:6px 0"><b>${esc(u.displayName || '（名前不明＝グループで書いた人）')}</b><span class="muted">${esc(u.firstSeen)}</span>${pick(u.userId)}</div>`).join('') || '<p class="muted">いません</p>'}</section>
   <section><h2>確認が要るシフト希望</h2><p class="muted">頭に「シフト」と書いたLINEだけ読みます。読めた行は自動でシフト表の「希望」に入っています。ここには読めなかった行だけ出ます。<br>
