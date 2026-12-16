@@ -124,7 +124,7 @@ function Punch() {
   <section><h2>受け取ったシフト希望</h2>
     ${st.unread.length ? `<div class="alert">読めなかった行があります。責任者が確認します：<br>${st.unread.map((u) => `${esc(u.line)}（${esc(u.reason)}）`).join('<br>')}</div>` : ''}
     ${st.wishes.length ? st.wishes.map(dayLine).join('') : '<p class="muted">まだありません</p>'}
-    <p class="muted">LINEで頭に「シフト」と書いて、1行に1日送ってください。例：<br>シフト<br>1/5 20:00〜5:00<br>1/6 21時〜ラスト<br>1/12,13,14 20〜5<br>1/20（時間なし＝通し 20〜5）</p></section>`;
+    <p class="muted">スタッフのLINEグループに、頭に「シフト」と書いて1行に1日で送ってください（1対1のトークは読みません）。例：<br>シフト<br>1/5 20:00〜5:00<br>1/6 21時〜ラスト<br>1/12,13,14 20〜5<br>1/20（時間なし＝通し 20〜5）</p></section>`;
   const go = (action) => async (ev) => {
     ev.target.disabled = true;
     try { S.me.status = await api(action); toast(action === 'punchIn' ? '出勤を記録しました' : 'おつかれさまでした'); }
@@ -345,7 +345,7 @@ async function Line() {
     ${(st.lineGroups || []).map(grp).join('') || '<p class="muted">まだどのグループにも入っていません（入ったらここに出ます）</p>'}</section>
   <section><h2>名簿に紐づいていない LINE の人</h2><p class="muted">この画面を開いた人・LINEで「シフト」を送った人が出ます。</p>
     ${st.unlinkedUsers.map((u) => `<div class="row" style="padding:6px 0"><b>${esc(u.displayName || '（名前不明＝グループで書いた人）')}</b><span class="muted">${esc(u.firstSeen)}</span>${pick(u.userId)}</div>`).join('') || '<p class="muted">いません</p>'}</section>
-  <section><h2>確認が要るシフト希望</h2><p class="muted">頭に「シフト」と書いたLINEだけ読みます。読めた行は自動でシフト表の「希望」に入っています。ここには読めなかった行だけ出ます。<br>
+  <section><h2>確認が要るシフト希望</h2><p class="muted">スタッフのLINEグループで頭に「シフト」と書いた発言だけ読みます（1対1は読みません）。読めた行は自動でシフト表の「希望」に入っています。ここには読めなかった行だけ出ます。<br>
     下の欄にLINEと同じ書き方（例：1/5 20〜5、1/6 21時〜ラスト、1/20＝通し）で入れ直して「反映」。入れる日が無ければ「反映しない」。</p>
   ${msgs.filter((m) => m.status === 'needs_review').map((m) => `<div style="border-top:1px solid var(--line);padding:10px 0">
     <div class="muted">${esc(m.receivedAt.replace('T', ' '))}　${esc(name(m.staffId))}</div>
