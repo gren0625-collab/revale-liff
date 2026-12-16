@@ -135,12 +135,13 @@ function Punch() {
 }
 
 // ───────── 伝票（1枚分の画面を繰り返す）─────────
-const SL = { date: today(), editId: null, callerId: undefined, drinker: null, kind: 'L', drinks: [], champs: [], reason: '', saving: false };
+const SL = { date: defaultBusinessDate(), editId: null, callerId: undefined, drinker: null, kind: 'L', drinks: [], champs: [], reason: '', saving: false };
 function resetSlip() { Object.assign(SL, { editId: null, callerId: undefined, drinker: null, kind: 'L', drinks: [], champs: [], reason: '' }); }
+const num = (v) => (v === '' || v == null ? null : +v); // 空は空のまま（0にせん）
 function slipBody() {
   const m = new Map(); // 同じ人・同じ種類はまとめる（履歴は追加の単位で残す）
   for (const d of SL.drinks) { const k = d.drinkerId + ':' + d.kind; m.set(k, { drinkerId: d.drinkerId, kind: d.kind, qty: (m.get(k)?.qty || 0) + d.qty }); }
-  return { callerId: SL.callerId ?? null, drinks: [...m.values()], champagnes: SL.champs.map((c) => ({ name: c.name, sale: +c.sale, cost: +c.cost, qty: +c.qty, recipientId: c.recipientId ?? null })) };
+  return { callerId: SL.callerId ?? null, drinks: [...m.values()], champagnes: SL.champs.map((c) => ({ name: String(c.name || '').trim(), sale: num(c.sale), cost: num(c.cost), qty: num(c.qty), recipientId: c.recipientId ?? null })) };
 }
 let SAVED = { date: null, list: [] };
 async function Slip(reload = true) {
@@ -172,11 +173,12 @@ async function Slip(reload = true) {
     <ol class="hist">${SL.drinks.map((d, i) => `<li>${esc(name(d.drinkerId))}・${KIND[d.kind]}×${d.qty} <button class="btn small" data-undo="${i}">取り消し</button></li>`).join('') || '<li class="muted" style="list-style:none">まだ追加していません</li>'}</ol>
   </section>
   <section><div class="muted">⑤ シャンパン</div>
-    <div class="row"><select id="prod"><option value="">銘柄を選ぶ…</option>${st.products.filter((p) => p.active).map((p) => `<option value="${p.id}">${esc(p.name)}（${yen(p.sale)}／仕入${yen(p.cost)}）</option>`).join('')}</select>
-      <button class="btn" id="addch">追加</button></div>
-    ${SL.champs.map((c, i) => `<div class="row" style="margin-top:8px"><b>${esc(c.name)}</b>
-      販売<input data-c="${i}" data-f="sale" type="number" value="${c.sale}" style="width:100px">
-      仕入<input data-c="${i}" data-f="cost" type="number" value="${c.cost}" style="width:90px">
+    <div class="row"><select id="prod"><option value="">銘柄を選ぶ…</option>${st.products.filter((p) => p.active).map((p) => `<option value="${p.id}">${esc(p.name)}（${p.sale == null ? '' : '販売' + yen(p.sale) + '／'}仕入${yen(p.cost)}）</option>`).join('')}</select>
+      <button class="btn" id="addch">追加</button><button class="btn" id="addchman">一覧に無い物を手で入れる</button></div>
+    <p class="muted">販売額は値引き後・税抜きで入れてください。仕入額は税込（500円単位の切り上げは自動）。</p>
+    ${SL.champs.map((c, i) => `<div class="row" style="margin-top:8px">銘柄<input data-c="${i}" data-f="name" value="${esc(c.name ?? '')}" placeholder="銘柄名" style="width:150px">
+      販売<input data-c="${i}" data-f="sale" type="number" value="${c.sale ?? ''}" placeholder="税抜き" style="width:100px">
+      仕入<input data-c="${i}" data-f="cost" type="number" value="${c.cost ?? ''}" placeholder="税込" style="width:90px">
       本数<input data-c="${i}" data-f="qty" type="number" value="${c.qty}" style="width:60px">
       ${SL.callerId === null ? `受取人<select data-c="${i}" data-f="recipientId"><option value="">選ぶ…</option>${eligible.map((s) => `<option value="${s.id}" ${c.recipientId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>` : ''}
       <button class="btn small" data-delch="${i}">取り消し</button></div>`).join('')}
@@ -205,7 +207,8 @@ async function Slip(reload = true) {
     const n = b.dataset.n === 'x' ? parseInt($('#addn').value, 10) : +b.dataset.n; if (!(n > 0)) return toast('杯数を入れてください');
     SL.drinks.push({ drinkerId: SL.drinker, kind: SL.kind, qty: n }); toast(`${name(SL.drinker)} ${KIND[SL.kind]} ${n}杯 追加`); again(); };
   document.querySelectorAll('[data-undo]').forEach((b) => (b.onclick = () => { SL.drinks.splice(+b.dataset.undo, 1); again(); }));
-  $('#addch').onclick = () => { const p = st.products.find((x) => x.id === +$('#prod').value); if (!p) return; SL.champs.push({ name: p.name, sale: p.sale, cost: p.cost, qty: 1, recipientId: null }); again(); };
+  $('#addch').onclick = () => { const p = st.products.find((x) => x.id === +$('#prod').value); if (!p) return; SL.champs.push({ name: p.name, sale: p.sale ?? '', cost: p.cost, qty: 1, recipientId: null }); again(); };
+  $('#addchman').onclick = () => { SL.champs.push({ name: '', sale: '', cost: '', qty: 1, recipientId: null }); again(); };
   document.querySelectorAll('[data-c]').forEach((el) => (el.onchange = () => { const c = SL.champs[+el.dataset.c]; c[el.dataset.f] = el.dataset.f === 'recipientId' ? (el.value ? +el.value : null) : el.value; again(); }));
   document.querySelectorAll('[data-delch]').forEach((b) => (b.onclick = () => { SL.champs.splice(+b.dataset.delch, 1); again(); }));
   if ($('#reason')) $('#reason').oninput = (e) => (SL.reason = e.target.value);
@@ -388,8 +391,8 @@ function Setup() {
     ${st.staff.map(staffRow).join('')}</table>
     <div class="row" style="margin-top:8px"><input id="nname" placeholder="名前"><select id="npay"><option value="hourly">時給</option><option value="monthly">月給</option></select>
       <label><input type="checkbox" id="nback" checked> バック対象</label><input id="nsal" type="number" placeholder="月給（月給の人だけ）" style="width:170px"><button class="btn" id="nadd">追加</button></div></section>
-  <section><h2>シャンパンの銘柄</h2><table>${st.products.map((p) => `<tr><td>${esc(p.name)}</td><td class="num">販売 ${yen(p.sale)}</td><td class="num">仕入 ${yen(p.cost)}</td></tr>`).join('')}</table>
-    <div class="row" style="margin-top:8px"><input id="pname" placeholder="銘柄"><input id="psale" type="number" placeholder="販売額" style="width:110px"><input id="pcost" type="number" placeholder="仕入額" style="width:110px"><button class="btn" id="padd">追加</button></div></section>
+  <section><h2>シャンパンの銘柄</h2><table>${st.products.map((p) => `<tr><td>${esc(p.name)}</td><td class="num">販売 ${p.sale == null ? '伝票ごと' : yen(p.sale)}</td><td class="num">仕入 ${yen(p.cost)}</td></tr>`).join('')}</table>
+    <div class="row" style="margin-top:8px"><input id="pname" placeholder="銘柄"><input id="psale" type="number" placeholder="販売額（空でよい）" style="width:150px"><input id="pcost" type="number" placeholder="仕入額" style="width:110px"><button class="btn" id="padd">追加</button></div></section>
   <section><h2>単価（変えても保存済みの伝票・勤怠は変わりません）</h2>
     <div class="row">時給<input id="r_hourly_wage" type="number" value="${r.hourly_wage}" style="width:100px"> L<input id="r_back_L" type="number" value="${r.back_L}" style="width:90px">
     M<input id="r_back_M" type="number" value="${r.back_M}" style="width:90px"> ショット<input id="r_back_shot" type="number" value="${r.back_shot}" style="width:90px">
@@ -407,7 +410,7 @@ function Setup() {
     $('#e_del').onclick = () => { if (!armed) { armed = true; $('#e_del').textContent = 'もう一度押すと削除'; return; } wrap(() => api('deleteStaff', { id: s.id }))(); };
   }
   $('#nadd').onclick = wrap(() => api('saveStaff', { name: $('#nname').value.trim(), payType: $('#npay').value, backEligible: $('#nback').checked, monthlySalary: $('#nsal').value ? +$('#nsal').value : null }));
-  $('#padd').onclick = wrap(() => api('saveProduct', { name: $('#pname').value.trim(), sale: +$('#psale').value, cost: +$('#pcost').value }));
+  $('#padd').onclick = wrap(() => api('saveProduct', { name: $('#pname').value.trim(), sale: num($('#psale').value), cost: num($('#pcost').value) }));
   $('#rsave').onclick = wrap(() => { const rules = {}; for (const k of ['hourly_wage', 'back_L', 'back_M', 'back_shot', 'champagne_rate']) rules[k] = +$('#r_' + k).value; return api('setSettings', { rules }); });
 }
 boot();

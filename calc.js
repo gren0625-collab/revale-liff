@@ -17,6 +17,12 @@ function fromMin(n) {
   return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
 }
 
+/** 時刻 'YYYY-MM-DDTHH:MM' の営業日。昼12時より前は前の日の営業日（16日0:30の出勤＝15日の営業日・12/16 かっちゃん） */
+function businessDateOf(at) {
+  const n = toMin(at.slice(0, 10) + 'T00:00') - (+at.slice(11, 13) < 12 ? 24 * 60 : 0);
+  return fromMin(n).slice(0, 10);
+}
+
 // ───────── バック ─────────
 
 /**
@@ -42,10 +48,10 @@ function computeSlipBacks(slip, staff, rules) {
     if (!(d.kind in unit)) { problems.push(`種類が違う: ${d.kind}`); continue; }
     if (!Number.isInteger(d.qty) || d.qty <= 0) { problems.push(`杯数が正の整数やない: ${d.qty}`); continue; }
     if (unit[d.kind] == null) { problems.push(`${KIND_LABEL[d.kind]}の単価が未設定`); continue; }
-    const recipient = caller || drinker;
-    if (!recipient.backEligible) {
-      // 呼んだ人なし＋飲んだのがバック対象外の人（月給の管理担当）＝バックは付かん
-      lines.push({ recipientId: null, source: d.kind, detail: `${drinker.name} ${KIND_LABEL[d.kind]}×${d.qty}（バック対象外）`, amount: 0 });
+    // 飲んだのがバック対象外の人（月給のゆう・マサシ）は、誰が呼んだ客でもバックは付かん（12/16 かっちゃん）
+    const recipient = drinker.backEligible ? (caller || drinker) : null;
+    if (!recipient) {
+      lines.push({ recipientId: null, source: d.kind, detail: `${drinker.name} ${KIND_LABEL[d.kind]}×${d.qty}（バック対象外の人が飲んだ）`, amount: 0 });
       continue;
     }
     lines.push({
@@ -56,6 +62,7 @@ function computeSlipBacks(slip, staff, rules) {
   }
 
   for (const c of slip.champagnes || []) {
+    if (!String(c.name || '').trim()) { problems.push('シャンパンの銘柄名が空'); continue; }
     if (!Number.isInteger(c.sale) || !Number.isInteger(c.cost) || c.sale < 0 || c.cost < 0) {
       problems.push(`シャンパン「${c.name}」の販売額・仕入額が入っていない`); continue;
     }
@@ -165,6 +172,6 @@ function computeHourlyPay(shifts) {
   }
   return { workMin, base: Math.round(baseX60 / 60), rows };
 }
-  return { KIND_LABEL, toMin, fromMin, computeSlipBacks, computeWorkMinutes, computeHourlyPay };
+  return { KIND_LABEL, toMin, fromMin, businessDateOf, computeSlipBacks, computeWorkMinutes, computeHourlyPay };
 })();
 if (typeof module !== 'undefined') module.exports = Calc;
