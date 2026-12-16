@@ -86,21 +86,23 @@ function computeSlipBacks(slip, staff, rules) {
     }
     if (!Number.isInteger(c.qty) || c.qty <= 0) { problems.push(`シャンパン「${c.name}」の本数が正の整数やない`); continue; }
     if (rules.champagne_rate == null) { problems.push('シャンパンのバック率が未設定'); continue; }
-    // 呼んだ人が1人ならその人。おらん時・2人以上で呼んだ時の決め方は未確定＝画面で人が選ぶ（機械は埋めん）
-    const recipient = caller || (c.recipientId != null ? staff.get(c.recipientId) : null);
-    if (!recipient) { problems.push(`シャンパン「${c.name}」の受取人を選んでください（${callers.length ? '呼んだ人が2人以上' : '呼んだ人なし'}）`); continue; }
-    if (!recipient.backEligible) { problems.push(`シャンパンの受取人（${recipient.name}）はバック対象外の人`); continue; }
+    // 呼んだ人が1人ならその人、2人以上なら呼んだ人で折半（12/16 かっちゃん）。おらん時は画面で人が選ぶ（機械は埋めん）
+    const split = callers.length > 1;
+    const recipient = caller || (split ? null : c.recipientId != null ? staff.get(c.recipientId) : null);
+    if (!split && !recipient) { problems.push(`シャンパン「${c.name}」の受取人を選んでください（呼んだ人なし）`); continue; }
+    if (recipient && !recipient.backEligible) { problems.push(`シャンパンの受取人（${recipient.name}）はバック対象外の人`); continue; }
     // 店の決まり（12/15 かっちゃん）：仕入れ値（税込）を500円単位で切り上げてから、売値（税抜き・値引き後）から引く。ちょうど500の倍数はそのまま
     const costCounted = Math.ceil(c.cost / 500) * 500;
     const margin = c.sale - costCounted;
     if (margin < 0) problems.push(`シャンパン「${c.name}」の仕入額が販売額より高い`);
     const per = Math.max(0, margin) * rules.champagne_rate;
     if (!Number.isInteger(per)) problems.push(`シャンパン「${c.name}」のバックに1円未満の端数が出る（${per}円）＝端数の扱いが未確定`);
-    lines.push({
-      recipientId: recipient.id, source: 'champagne',
-      detail: `${c.name}（販売${c.sale}−仕入${c.cost}${costCounted !== c.cost ? '→' + costCounted : ''}）×${rules.champagne_rate * 100}%×${c.qty}本`,
-      amount: Math.floor(per) * c.qty,
-    });
+    const detail = `${c.name}（販売${c.sale}−仕入${c.cost}${costCounted !== c.cost ? '→' + costCounted : ''}）×${rules.champagne_rate * 100}%×${c.qty}本`;
+    const amount = Math.floor(per) * c.qty;
+    if (!split) { lines.push({ recipientId: recipient.id, source: 'champagne', detail, amount }); continue; }
+    const share = amount / callers.length;
+    if (!Number.isInteger(share)) { problems.push(`シャンパン「${c.name}」のバックを呼んだ${callers.length}人で割ると1円未満の端数が出る`); continue; }
+    for (const r of callers) lines.push({ recipientId: r.id, source: 'champagne', detail: detail + `（呼んだ${callers.length}人で折半）`, amount: share });
   }
 
   const totals = {};

@@ -161,7 +161,7 @@ async function Slip(reload = true) {
     <div class="muted">① このお客様を呼んだスタッフ（2人のお客様が一緒に来た卓は2人とも押す）</div>
     <div class="row chips" id="caller">${eligible.map((s) => `<button data-id="${s.id}" class="${(SL.callers || []).includes(s.id) ? 'on' : ''}">${esc(s.name)}</button>`).join('')}
       <button data-id="none" class="${SL.callers && !SL.callers.length ? 'on' : ''}">なし</button></div>
-    ${(SL.callers || []).length > 1 ? '<p class="muted">呼んだ人が自分で飲んだ分は本人に、ほかのスタッフが飲んだ分は呼んだ人で折半します。</p>' : ''}
+    ${(SL.callers || []).length > 1 ? '<p class="muted">呼んだ人が自分で飲んだ分は本人に、ほかのスタッフが飲んだ分とシャンパンは呼んだ人で折半します。</p>' : ''}
   </section>
   ${SL.callers === undefined ? '<section class="muted">先に「呼んだスタッフ」か「なし」を選んでください。</section>' : `
   <section><div class="muted">② 飲んだスタッフ</div>
@@ -181,7 +181,7 @@ async function Slip(reload = true) {
       販売<input data-c="${i}" data-f="sale" type="number" value="${c.sale ?? ''}" placeholder="税抜き" style="width:100px">
       仕入<input data-c="${i}" data-f="cost" type="number" value="${c.cost ?? ''}" placeholder="税込" style="width:90px">
       本数<input data-c="${i}" data-f="qty" type="number" value="${c.qty}" style="width:60px">
-      ${(SL.callers || []).length !== 1 ? `受取人<select data-c="${i}" data-f="recipientId"><option value="">選ぶ…</option>${eligible.map((s) => `<option value="${s.id}" ${c.recipientId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>` : ''}
+      ${(SL.callers || []).length === 0 ? `受取人<select data-c="${i}" data-f="recipientId"><option value="">選ぶ…</option>${eligible.map((s) => `<option value="${s.id}" ${c.recipientId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>` : ''}
       <button class="btn small" data-delch="${i}">取り消し</button></div>`).join('')}
   </section>
   <section><h2>このバック（保存前の確認）</h2>
