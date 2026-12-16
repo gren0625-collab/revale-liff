@@ -27,19 +27,31 @@ function businessDateOf(at) {
 
 /**
  * 伝票1枚のバックを出す。
- * slip = { callerId|null, drinks:[{drinkerId, kind:'L'|'M'|'shot', qty}],
+ * slip = { callerIds:[id…]（呼んだ人。2人で呼んだ卓は2人）, callerId|null（昔の伝票＝1人）, drinks:[{drinkerId, kind:'L'|'M'|'shot', qty}],
  *          champagnes:[{name, sale, cost, qty, recipientId|null}] }
  * staff = Map(id → {id, name, backEligible})
  * rules = { back_L, back_M, back_shot, champagne_rate }
  * 返り値 { lines:[{recipientId, source, detail, amount}], totals:{id:amount}, problems:[文字列] }
  * problems が1つでもあれば保存させない。
  */
+/** 伝票の呼んだ人（昔の伝票は callerId 1人） */
+function callerIdsOf(slip) {
+  if (Array.isArray(slip.callerIds)) return slip.callerIds;
+  return slip.callerId != null ? [slip.callerId] : [];
+}
 function computeSlipBacks(slip, staff, rules) {
   const lines = [];
   const problems = [];
-  const caller = slip.callerId != null ? staff.get(slip.callerId) : null;
-  if (slip.callerId != null && !caller) problems.push('呼んだ人が名簿に無い');
-  if (caller && !caller.backEligible) problems.push(`呼んだ人（${caller.name}）はバック対象外の人`);
+  const callerIds = callerIdsOf(slip);
+  const callers = [];
+  if (new Set(callerIds).size !== callerIds.length) problems.push('呼んだ人が重なっている');
+  for (const id of callerIds) {
+    const c = staff.get(id);
+    if (!c) { problems.push('呼んだ人が名簿に無い'); continue; }
+    if (!c.backEligible) { problems.push(`呼んだ人（${c.name}）はバック対象外の人`); continue; }
+    callers.push(c);
+  }
+  const caller = callers.length === 1 ? callers[0] : null;
 
   const unit = { L: rules.back_L, M: rules.back_M, shot: rules.back_shot };
   for (const d of slip.drinks || []) {
@@ -49,16 +61,22 @@ function computeSlipBacks(slip, staff, rules) {
     if (!Number.isInteger(d.qty) || d.qty <= 0) { problems.push(`杯数が正の整数やない: ${d.qty}`); continue; }
     if (unit[d.kind] == null) { problems.push(`${KIND_LABEL[d.kind]}の単価が未設定`); continue; }
     // 飲んだのがバック対象外の人（月給のゆう・マサシ）は、誰が呼んだ客でもバックは付かん（12/16 かっちゃん）
-    const recipient = drinker.backEligible ? (caller || drinker) : null;
-    if (!recipient) {
+    if (!drinker.backEligible) {
       lines.push({ recipientId: null, source: d.kind, detail: `${drinker.name} ${KIND_LABEL[d.kind]}×${d.qty}（バック対象外の人が飲んだ）`, amount: 0 });
       continue;
     }
-    lines.push({
-      recipientId: recipient.id, source: d.kind,
-      detail: `${drinker.name}が飲んだ ${KIND_LABEL[d.kind]}×${d.qty}${caller ? '（呼んだ人へ）' : ''}`,
-      amount: unit[d.kind] * d.qty,
-    });
+    const amount = unit[d.kind] * d.qty;
+    // 呼んだ人なし・呼んだ本人が飲んだ＝飲んだ本人。呼んだ人1人＝その人。2人以上で呼んだ卓で、呼んだ人以外が飲んだ分＝呼んだ人で折半（12/16 かっちゃん）
+    if (!callers.length || callers.some((c) => c.id === drinker.id)) {
+      lines.push({ recipientId: drinker.id, source: d.kind, detail: `${drinker.name}が飲んだ ${KIND_LABEL[d.kind]}×${d.qty}`, amount });
+    } else if (caller) {
+      lines.push({ recipientId: caller.id, source: d.kind, detail: `${drinker.name}が飲んだ ${KIND_LABEL[d.kind]}×${d.qty}（呼んだ人へ）`, amount });
+    } else {
+      const share = amount / callers.length;
+      if (!Number.isInteger(share)) { problems.push(`${drinker.name}の${KIND_LABEL[d.kind]}×${d.qty}を呼んだ${callers.length}人で割ると1円未満の端数が出る`); continue; }
+      for (const c of callers) lines.push({ recipientId: c.id, source: d.kind,
+        detail: `${drinker.name}が飲んだ ${KIND_LABEL[d.kind]}×${d.qty}（呼んだ${callers.length}人で折半）`, amount: share });
+    }
   }
 
   for (const c of slip.champagnes || []) {
@@ -68,9 +86,9 @@ function computeSlipBacks(slip, staff, rules) {
     }
     if (!Number.isInteger(c.qty) || c.qty <= 0) { problems.push(`シャンパン「${c.name}」の本数が正の整数やない`); continue; }
     if (rules.champagne_rate == null) { problems.push('シャンパンのバック率が未設定'); continue; }
-    // 呼んだ人がおればその人。おらん時の決め方は未確定＝画面で人が選ぶ（機械は埋めん）
+    // 呼んだ人が1人ならその人。おらん時・2人以上で呼んだ時の決め方は未確定＝画面で人が選ぶ（機械は埋めん）
     const recipient = caller || (c.recipientId != null ? staff.get(c.recipientId) : null);
-    if (!recipient) { problems.push(`シャンパン「${c.name}」の受取人を選んでください（呼んだ人なし）`); continue; }
+    if (!recipient) { problems.push(`シャンパン「${c.name}」の受取人を選んでください（${callers.length ? '呼んだ人が2人以上' : '呼んだ人なし'}）`); continue; }
     if (!recipient.backEligible) { problems.push(`シャンパンの受取人（${recipient.name}）はバック対象外の人`); continue; }
     // 店の決まり（12/15 かっちゃん）：仕入れ値（税込）を500円単位で切り上げてから、売値（税抜き・値引き後）から引く。ちょうど500の倍数はそのまま
     const costCounted = Math.ceil(c.cost / 500) * 500;
@@ -172,6 +190,6 @@ function computeHourlyPay(shifts) {
   }
   return { workMin, base: Math.round(baseX60 / 60), rows };
 }
-  return { KIND_LABEL, toMin, fromMin, businessDateOf, computeSlipBacks, computeWorkMinutes, computeHourlyPay };
+  return { KIND_LABEL, toMin, fromMin, businessDateOf, callerIdsOf, computeSlipBacks, computeWorkMinutes, computeHourlyPay };
 })();
 if (typeof module !== 'undefined') module.exports = Calc;

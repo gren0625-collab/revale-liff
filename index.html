@@ -135,13 +135,13 @@ function Punch() {
 }
 
 // ───────── 伝票（1枚分の画面を繰り返す）─────────
-const SL = { date: defaultBusinessDate(), editId: null, callerId: undefined, drinker: null, kind: 'L', drinks: [], champs: [], reason: '', saving: false };
-function resetSlip() { Object.assign(SL, { editId: null, callerId: undefined, drinker: null, kind: 'L', drinks: [], champs: [], reason: '' }); }
+const SL = { date: defaultBusinessDate(), editId: null, callers: undefined, drinker: null, kind: 'L', drinks: [], champs: [], reason: '', saving: false };
+function resetSlip() { Object.assign(SL, { editId: null, callers: undefined, drinker: null, kind: 'L', drinks: [], champs: [], reason: '' }); }
 const num = (v) => (v === '' || v == null ? null : +v); // 空は空のまま（0にせん）
 function slipBody() {
   const m = new Map(); // 同じ人・同じ種類はまとめる（履歴は追加の単位で残す）
   for (const d of SL.drinks) { const k = d.drinkerId + ':' + d.kind; m.set(k, { drinkerId: d.drinkerId, kind: d.kind, qty: (m.get(k)?.qty || 0) + d.qty }); }
-  return { callerId: SL.callerId ?? null, drinks: [...m.values()], champagnes: SL.champs.map((c) => ({ name: String(c.name || '').trim(), sale: num(c.sale), cost: num(c.cost), qty: num(c.qty), recipientId: c.recipientId ?? null })) };
+  return { callerIds: SL.callers || [], drinks: [...m.values()], champagnes: SL.champs.map((c) => ({ name: String(c.name || '').trim(), sale: num(c.sale), cost: num(c.cost), qty: num(c.qty), recipientId: c.recipientId ?? null })) };
 }
 let SAVED = { date: null, list: [] };
 async function Slip(reload = true) {
@@ -151,18 +151,19 @@ async function Slip(reload = true) {
   if (reload || SAVED.date !== SL.date) SAVED = { date: SL.date, list: await api('slipsOn', { date: SL.date }) };
   const saved = SAVED.list;
   const rules = (SL.editId && saved.find((s) => s.id === SL.editId)?.rules) || st.settings.rules; // 訂正は保存時の単価で
-  const prev = SL.callerId !== undefined && (SL.drinks.length || SL.champs.length)
+  const prev = SL.callers !== undefined && (SL.drinks.length || SL.champs.length)
     ? Calc.computeSlipBacks(slipBody(), new Map(st.staff.map((s) => [s.id, s])), rules) : { lines: [], totals: {}, problems: [] };
   if (notMine('slip')) return;
   $('#app').innerHTML = `
   <section><div class="row"><label>営業日 <input type="date" id="sdate" value="${SL.date}"></label>
     <span class="muted">この日の保存済み ${saved.length}枚</span></div></section>
   <section><h2>${SL.editId ? `伝票 #${SL.editId} を訂正中` : '新しい伝票'}</h2>
-    <div class="muted">① このお客様を呼んだスタッフ</div>
-    <div class="row chips" id="caller">${eligible.map((s) => `<button data-id="${s.id}" class="${SL.callerId === s.id ? 'on' : ''}">${esc(s.name)}</button>`).join('')}
-      <button data-id="none" class="${SL.callerId === null ? 'on' : ''}">なし</button></div>
+    <div class="muted">① このお客様を呼んだスタッフ（2人のお客様が一緒に来た卓は2人とも押す）</div>
+    <div class="row chips" id="caller">${eligible.map((s) => `<button data-id="${s.id}" class="${(SL.callers || []).includes(s.id) ? 'on' : ''}">${esc(s.name)}</button>`).join('')}
+      <button data-id="none" class="${SL.callers && !SL.callers.length ? 'on' : ''}">なし</button></div>
+    ${(SL.callers || []).length > 1 ? '<p class="muted">呼んだ人が自分で飲んだ分は本人に、ほかのスタッフが飲んだ分は呼んだ人で折半します。</p>' : ''}
   </section>
-  ${SL.callerId === undefined ? '<section class="muted">先に「呼んだスタッフ」か「なし」を選んでください。</section>' : `
+  ${SL.callers === undefined ? '<section class="muted">先に「呼んだスタッフ」か「なし」を選んでください。</section>' : `
   <section><div class="muted">② 飲んだスタッフ</div>
     <div class="row chips" id="drinker">${all.map((s) => `<button data-id="${s.id}" class="${SL.drinker === s.id ? 'on' : ''}">${esc(s.name)}</button>`).join('')}</div>
     <div class="muted" style="margin-top:10px">③ 種類</div>
@@ -180,7 +181,7 @@ async function Slip(reload = true) {
       販売<input data-c="${i}" data-f="sale" type="number" value="${c.sale ?? ''}" placeholder="税抜き" style="width:100px">
       仕入<input data-c="${i}" data-f="cost" type="number" value="${c.cost ?? ''}" placeholder="税込" style="width:90px">
       本数<input data-c="${i}" data-f="qty" type="number" value="${c.qty}" style="width:60px">
-      ${SL.callerId === null ? `受取人<select data-c="${i}" data-f="recipientId"><option value="">選ぶ…</option>${eligible.map((s) => `<option value="${s.id}" ${c.recipientId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>` : ''}
+      ${(SL.callers || []).length !== 1 ? `受取人<select data-c="${i}" data-f="recipientId"><option value="">選ぶ…</option>${eligible.map((s) => `<option value="${s.id}" ${c.recipientId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>` : ''}
       <button class="btn small" data-delch="${i}">取り消し</button></div>`).join('')}
   </section>
   <section><h2>このバック（保存前の確認）</h2>
@@ -192,15 +193,18 @@ async function Slip(reload = true) {
     <p class="muted">保存したら紙の伝票を「入力済み」の山へ。</p>
   </section>`}
   <section><h2>${SL.date} の保存済み伝票</h2><table>
-    ${saved.map((s) => `<tr><td>#${s.id}</td><td>呼:${s.body.callerId ? esc(name(s.body.callerId)) : 'なし'}</td>
+    ${saved.map((s) => `<tr><td>#${s.id}</td><td>呼:${Calc.callerIdsOf(s.body).map((id) => esc(name(id))).join('・') || 'なし'}</td>
       <td>${s.lines.filter((l) => l.recipientId).map((l) => esc(name(l.recipientId)) + ' ' + yen(l.amount)).join(' / ')}</td>
       <td><button class="btn small" data-edit="${s.id}">訂正</button></td></tr>`).join('') || '<tr><td class="muted">まだありません</td></tr>'}</table></section>`;
 
   const again = () => Slip(false);
   $('#sdate').onchange = (e) => { SL.date = e.target.value; Slip(); };
-  $('#caller').onclick = (e) => { const id = e.target.dataset.id; if (!id) return; SL.callerId = id === 'none' ? null : +id; again(); };
+  $('#caller').onclick = (e) => { const id = e.target.dataset.id; if (!id) return;
+    if (id === 'none') SL.callers = []; else { const n = +id, c = SL.callers || []; SL.callers = c.includes(n) ? c.filter((x) => x !== n) : [...c, n]; }
+    if (SL.callers.length === 1) SL.champs.forEach((c) => (c.recipientId = null)); // 1人なら受取人はその人
+    again(); };
   bindSaved(saved);
-  if (SL.callerId === undefined) return;
+  if (SL.callers === undefined) return;
   $('#drinker').onclick = (e) => { const b = e.target.closest('button'); if (b) { SL.drinker = +b.dataset.id; again(); } };
   $('#kind').onclick = (e) => { const b = e.target.closest('button'); if (b) { SL.kind = b.dataset.k; again(); } };
   $('#add').onclick = (e) => { const b = e.target.closest('button'); if (!b || !SL.drinker) return;
@@ -223,7 +227,7 @@ async function Slip(reload = true) {
 function bindSaved(saved) {
   document.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => {
     const s = saved.find((x) => x.id === +b.dataset.edit);
-    Object.assign(SL, { editId: s.id, callerId: s.body.callerId ?? null, drinker: null, kind: 'L', reason: '',
+    Object.assign(SL, { editId: s.id, callers: Calc.callerIdsOf(s.body), drinker: null, kind: 'L', reason: '',
       drinks: s.body.drinks.map((d) => ({ ...d })), champs: (s.body.champagnes || []).map((c) => ({ ...c })) });
     scrollTo(0, 0); Slip(false);
   }));
