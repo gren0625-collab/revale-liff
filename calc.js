@@ -81,6 +81,12 @@ function computeSlipBacks(slip, staff, rules) {
 
   for (const c of slip.champagnes || []) {
     if (!String(c.name || '').trim()) { problems.push('シャンパンの銘柄名が空'); continue; }
+    // 呼んだ人なしで、人が「誰にもつけない」を選んだ分（店の知り合いの客など・12/17 かっちゃん）。選ぶまでは従来どおり止める
+    if (!callers.length && c.noBack === true) {
+      if (!Number.isInteger(c.qty) || c.qty <= 0) { problems.push(`シャンパン「${c.name}」の本数が正の整数やない`); continue; }
+      lines.push({ recipientId: null, source: 'champagne', detail: `${c.name}×${c.qty}本（呼んだ人なし・誰にもつけない）`, amount: 0 });
+      continue;
+    }
     if (!Number.isInteger(c.sale) || !Number.isInteger(c.cost) || c.sale < 0 || c.cost < 0) {
       problems.push(`シャンパン「${c.name}」の販売額・仕入額が入っていない`); continue;
     }

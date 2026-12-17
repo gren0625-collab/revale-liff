@@ -141,7 +141,7 @@ const num = (v) => (v === '' || v == null ? null : +v); // 空は空のまま（
 function slipBody() {
   const m = new Map(); // 同じ人・同じ種類はまとめる（履歴は追加の単位で残す）
   for (const d of SL.drinks) { const k = d.drinkerId + ':' + d.kind; m.set(k, { drinkerId: d.drinkerId, kind: d.kind, qty: (m.get(k)?.qty || 0) + d.qty }); }
-  return { callerIds: SL.callers || [], drinks: [...m.values()], champagnes: SL.champs.map((c) => ({ name: String(c.name || '').trim(), sale: num(c.sale), cost: num(c.cost), qty: num(c.qty), recipientId: c.recipientId ?? null })) };
+  return { callerIds: SL.callers || [], drinks: [...m.values()], champagnes: SL.champs.map((c) => ({ name: String(c.name || '').trim(), sale: num(c.sale), cost: num(c.cost), qty: num(c.qty), recipientId: c.noBack ? null : c.recipientId ?? null, ...(c.noBack ? { noBack: true } : {}) })) };
 }
 let SAVED = { date: null, list: [] };
 async function Slip(reload = true) {
@@ -181,7 +181,7 @@ async function Slip(reload = true) {
       販売<input data-c="${i}" data-f="sale" type="number" value="${c.sale ?? ''}" placeholder="税抜き" style="width:100px">
       仕入<input data-c="${i}" data-f="cost" type="number" value="${c.cost ?? ''}" placeholder="税込" style="width:90px">
       本数<input data-c="${i}" data-f="qty" type="number" value="${c.qty}" style="width:60px">
-      ${(SL.callers || []).length === 0 ? `受取人<select data-c="${i}" data-f="recipientId"><option value="">選ぶ…</option>${eligible.map((s) => `<option value="${s.id}" ${c.recipientId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>` : ''}
+      ${(SL.callers || []).length === 0 ? `受取人<select data-c="${i}" data-f="recipientId"><option value="">選ぶ…</option><option value="none" ${c.noBack ? 'selected' : ''}>誰にもつけない</option>${eligible.map((s) => `<option value="${s.id}" ${c.recipientId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>` : ''}
       <button class="btn small" data-delch="${i}">取り消し</button></div>`).join('')}
   </section>
   <section><h2>このバック（保存前の確認）</h2>
@@ -201,7 +201,7 @@ async function Slip(reload = true) {
   $('#sdate').onchange = (e) => { SL.date = e.target.value; Slip(); };
   $('#caller').onclick = (e) => { const id = e.target.dataset.id; if (!id) return;
     if (id === 'none') SL.callers = []; else { const n = +id, c = SL.callers || []; SL.callers = c.includes(n) ? c.filter((x) => x !== n) : [...c, n]; }
-    if (SL.callers.length === 1) SL.champs.forEach((c) => (c.recipientId = null)); // 1人なら受取人はその人
+    if (SL.callers.length === 1) SL.champs.forEach((c) => { c.recipientId = null; c.noBack = false; }); // 1人なら受取人はその人
     again(); };
   bindSaved(saved);
   if (SL.callers === undefined) return;
@@ -213,7 +213,7 @@ async function Slip(reload = true) {
   document.querySelectorAll('[data-undo]').forEach((b) => (b.onclick = () => { SL.drinks.splice(+b.dataset.undo, 1); again(); }));
   $('#addch').onclick = () => { const p = st.products.find((x) => x.id === +$('#prod').value); if (!p) return; SL.champs.push({ name: p.name, sale: p.sale ?? '', cost: p.cost, qty: 1, recipientId: null }); again(); };
   $('#addchman').onclick = () => { SL.champs.push({ name: '', sale: '', cost: '', qty: 1, recipientId: null }); again(); };
-  document.querySelectorAll('[data-c]').forEach((el) => (el.onchange = () => { const c = SL.champs[+el.dataset.c]; c[el.dataset.f] = el.dataset.f === 'recipientId' ? (el.value ? +el.value : null) : el.value; again(); }));
+  document.querySelectorAll('[data-c]').forEach((el) => (el.onchange = () => { const c = SL.champs[+el.dataset.c]; if (el.dataset.f === 'recipientId') { c.noBack = el.value === 'none'; c.recipientId = el.value && !c.noBack ? +el.value : null; } else c[el.dataset.f] = el.value; again(); }));
   document.querySelectorAll('[data-delch]').forEach((b) => (b.onclick = () => { SL.champs.splice(+b.dataset.delch, 1); again(); }));
   if ($('#reason')) $('#reason').oninput = (e) => (SL.reason = e.target.value);
   $('#clear').onclick = () => { resetSlip(); again(); };
